@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { ArrowRightIcon } from '@phosphor-icons/react/dist/csr/ArrowRight';
+import { ArrowRightIcon } from './ui/icons';
 import { getActiveEntityId, getEntities, subscribeEntities } from '../entities/entityStore';
 import { groupedCategories } from '../registry/categories';
 import { entityTone, isProduction, isUat } from './EnvironmentPicker';

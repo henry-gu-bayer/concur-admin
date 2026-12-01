@@ -1,5 +1,5 @@
 import { ReactNode, useContext, useEffect, useId, useRef } from 'react';
-import { HouseIcon } from '@phosphor-icons/react/dist/csr/House';
+import { HouseIcon } from './icons';
 import { ReturnHome, WorkspaceVisible } from '../../state/workspaceVisibility';
 
 interface ModalProps {

@@ -1,5 +1,5 @@
 import { ReactNode, useState } from 'react';
-import { DownloadSimpleIcon } from '@phosphor-icons/react/dist/csr/DownloadSimple';
+import { DownloadSimpleIcon } from './ui/icons';
 import { downloadSpendDocument } from '../api/spendDocumentsApi';
 import type {
   ExpenseV4ReceiptReference,

@@ -1,12 +1,4 @@
-import { CoinsIcon } from '@phosphor-icons/react/dist/csr/Coins';
-import { FileMagnifyingGlassIcon } from '@phosphor-icons/react/dist/csr/FileMagnifyingGlass';
-import { GlobeIcon } from '@phosphor-icons/react/dist/csr/Globe';
-import { IdentificationCardIcon } from '@phosphor-icons/react/dist/csr/IdentificationCard';
-import { ListDashesIcon } from '@phosphor-icons/react/dist/csr/ListDashes';
-import { MapPinIcon } from '@phosphor-icons/react/dist/csr/MapPin';
-import { ReceiptIcon } from '@phosphor-icons/react/dist/csr/Receipt';
-import { StackIcon } from '@phosphor-icons/react/dist/csr/Stack';
-import { UserIcon } from '@phosphor-icons/react/dist/csr/User';
+import { CoinsIcon, FileMagnifyingGlassIcon, GlobeIcon, IdentificationCardIcon, ListDashesIcon, MapPinIcon, ReceiptIcon, StackIcon, UserIcon } from '../components/ui/icons';
 
 const iconProps = { size: 20, 'aria-hidden': true } as const;
 

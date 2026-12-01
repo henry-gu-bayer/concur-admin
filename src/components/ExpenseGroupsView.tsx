@@ -1,7 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { CaretRightIcon } from '@phosphor-icons/react/dist/csr/CaretRight';
-import { MagnifyingGlassIcon } from '@phosphor-icons/react/dist/csr/MagnifyingGlass';
-import { UserIcon } from '@phosphor-icons/react/dist/csr/User';
+import { CaretRightIcon, MagnifyingGlassIcon, UserIcon } from './ui/icons';
 import { getExpenseGroups, getUserExpenseGroups, refreshExpenseGroups } from '../api/expenseGroupsApi';
 import { timeAgo } from '../api/listsApi';
 import { ExpenseGroupConfiguration, ExpenseGroupsSnapshot, Policy, UserExpenseGroupsData } from '../types';

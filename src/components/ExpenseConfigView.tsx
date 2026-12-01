@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CaretRightIcon } from '@phosphor-icons/react/dist/csr/CaretRight';
+import { CaretRightIcon } from './ui/icons';
 import { getUserExpenseConfig } from '../api/expenseConfigApi';
 import type { UserExpenseConfig, ExpenseGroupConfig } from '../types';
 import { Badge } from './ui/Badge';

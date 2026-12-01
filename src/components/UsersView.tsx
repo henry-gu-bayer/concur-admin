@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { XIcon } from '@phosphor-icons/react/dist/csr/X';
+import { XIcon } from './ui/icons';
 import { downloadActiveUsersCsv, getActiveUsersBrowseProgress, getActiveUsersProgress, getActiveUsersSummary, queryActiveUsersLocal, refreshActiveUsersSnapshot, restartActiveUsersSnapshot, resumeActiveUsersBrowseIndex, resumeActiveUsersSnapshot } from '../api/activeUsersApi';
 import { getUserProfile, resolveIdentityUserIdV4, searchUsers } from '../api/identityApi';
 import { getSpendUser } from '../api/spendUserApi';

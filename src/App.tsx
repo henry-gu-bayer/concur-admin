@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore, useState } from 'react';
-import { CaretLeftIcon } from '@phosphor-icons/react/dist/csr/CaretLeft';
-import { CaretRightIcon } from '@phosphor-icons/react/dist/csr/CaretRight';
-import { HouseIcon } from '@phosphor-icons/react/dist/csr/House';
-import { InfoIcon } from '@phosphor-icons/react/dist/csr/Info';
+import { CaretLeftIcon, CaretRightIcon, HouseIcon, InfoIcon } from './components/ui/icons';
 import { AuthStatus } from './components/AuthStatus';
 import { EnvironmentPicker, entityTone, isUat } from './components/EnvironmentPicker';
 import { HomeView } from './components/HomeView';

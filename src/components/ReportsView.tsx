@@ -1,13 +1,5 @@
 import { CSSProperties, FormEvent, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatCircleDotsIcon } from '@phosphor-icons/react/dist/csr/ChatCircleDots';
-import { ImageSquareIcon } from '@phosphor-icons/react/dist/csr/ImageSquare';
-import { ReceiptIcon } from '@phosphor-icons/react/dist/csr/Receipt';
-import { UserCircleIcon } from '@phosphor-icons/react/dist/csr/UserCircle';
-import { UsersIcon } from '@phosphor-icons/react/dist/csr/Users';
-import { CaretRightIcon } from '@phosphor-icons/react/dist/csr/CaretRight';
-import { ArrowSquareOutIcon } from '@phosphor-icons/react/dist/csr/ArrowSquareOut';
-import { WarningIcon } from '@phosphor-icons/react/dist/csr/Warning';
-import { WarningCircleIcon } from '@phosphor-icons/react/dist/csr/WarningCircle';
+import { ChatCircleDotsIcon, ImageSquareIcon, ReceiptIcon, UserCircleIcon, UsersIcon, CaretRightIcon, ArrowSquareOutIcon, WarningIcon, WarningCircleIcon } from './ui/icons';
 import { fetchAllReports, fetchExpenseAttendeesV4, fetchExpenseCommentsV4, fetchExpenseEntryReceipt, fetchExpenseExceptionsV4, fetchExpenseReportImage, fetchReportById, fetchReportCommentsV4, fetchReportEntries, fetchReportExceptionsV4, fetchReportExpensesV4, fetchReportRequestAssociations, fetchReportV4, fetchTravelRequestCustomFieldDetail, fetchTravelRequestExpectedExpenseV4, fetchTravelRequestV4, resolveIdentityUserIdV4, resolveReportOwnerLoginId, searchReports } from '../api/reportsApi';
 import { getUserProfile } from '../api/identityApi';
 import { expenseReceiptReferences, fetchSpendDocumentReceipt } from '../api/spendDocumentsApi';

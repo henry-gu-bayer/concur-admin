@@ -1,5 +1,5 @@
 import { ReactNode, useCallback, useMemo, useSyncExternalStore } from 'react';
-import { WarningCircleIcon } from '@phosphor-icons/react/dist/csr/WarningCircle';
+import { WarningCircleIcon } from './ui/icons';
 import { getActiveEntityId } from '../entities/entityStore';
 import type { ConcurLocation, LocationQuery, LocationsTaskProgress } from '../types';
 import type { LocationsTaskAction, LocationsTaskPhase } from './locationsSearchStore';

@@ -1,9 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { HouseIcon } from '@phosphor-icons/react/dist/csr/House';
-import { LinkSimpleIcon } from '@phosphor-icons/react/dist/csr/LinkSimple';
-import { SlidersHorizontalIcon } from '@phosphor-icons/react/dist/csr/SlidersHorizontal';
-import { XIcon } from '@phosphor-icons/react/dist/csr/X';
+import { HouseIcon, LinkSimpleIcon, SlidersHorizontalIcon, XIcon } from './ui/icons';
 import { fetchLinkedReportValue, type ReportFormField } from '../api/reportFormFieldsApi';
 import { ReturnHome, WorkspaceVisible } from '../state/workspaceVisibility';
 

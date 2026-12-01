@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CaretRightIcon } from '@phosphor-icons/react/dist/csr/CaretRight';
-import { CircleNotchIcon } from '@phosphor-icons/react/dist/csr/CircleNotch';
+import { CaretRightIcon, CircleNotchIcon } from './ui/icons';
 import { getChildrenLevel } from '../api/listItemsApi';
 import type { ConcurListItem, ConcurListItemV3 } from '../types';
 import { useVirtualTableRows } from './useVirtualTableRows';

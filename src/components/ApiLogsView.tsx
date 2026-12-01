@@ -1,5 +1,5 @@
 import { ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CaretRightIcon } from '@phosphor-icons/react/dist/csr/CaretRight';
+import { CaretRightIcon } from './ui/icons';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { ApiLogEntry, ApiLogFile, getLogEntries, getLogFiles } from '../api/apiLogsApi';
 import { WorkspaceVisible } from '../state/workspaceVisibility';

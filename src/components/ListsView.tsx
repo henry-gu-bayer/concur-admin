@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowClockwiseIcon } from '@phosphor-icons/react/dist/csr/ArrowClockwise';
-import { DownloadSimpleIcon } from '@phosphor-icons/react/dist/csr/DownloadSimple';
+import { ArrowClockwiseIcon, DownloadSimpleIcon } from './ui/icons';
 import { getLists, listName, refreshLists, timeAgo } from '../api/listsApi';
 import { getListsV3, listV3Name, refreshListsV3 } from '../api/listsV3Api';
 import {

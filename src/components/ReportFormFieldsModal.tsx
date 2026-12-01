@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { CaretRightIcon } from '@phosphor-icons/react/dist/csr/CaretRight';
+import { CaretRightIcon } from './ui/icons';
 import { fetchReportFormFields, ReportFormField } from '../api/reportFormFieldsApi';
 import type { ExpenseReport } from '../types';
 import { Modal } from './ui/Modal';

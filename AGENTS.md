@@ -113,7 +113,9 @@ Key modules:
 - `src/components/` — one view per category (`ListsView`, `FormsView`, `ExpenseGroupsView`,
   `LocalitiesView`, `LocationsView`, `ReportsView`, `UsersView`, `ApiLogsView`) plus shared
   shared framework pieces (`CountryRegionPicker`, `ListItemsTree`, async states, virtual tables, …) and a small
-  shadcn-style `ui/` kit (`Badge`, `Button`, `Input`, `Modal`, `Tabs`, `Resizable`).
+  shadcn-style `ui/` kit (`Badge`, `Button`, `Input`, `Modal`, `Tabs`, `Resizable`). Icons are a
+  vendored Phosphor subset in `ui/icons.tsx` (no icon package — the corporate proxy blocks them); add
+  new icons there by copying their SVG paths from phosphoricons.com.
 - `src/api/` — per-domain API clients. All Concur calls go through `concurFetch`/`concurGet`
   (`src/api/concurFetch.ts`), which awaits a valid token and adds the entity header.
 - `src/auth/` — token store with countdown/auto-refresh (`getValidToken`, `useAccessToken`).

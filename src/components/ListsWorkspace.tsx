@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowClockwiseIcon } from '@phosphor-icons/react/dist/csr/ArrowClockwise';
-import { XIcon } from '@phosphor-icons/react/dist/csr/X';
+import { ArrowClockwiseIcon, XIcon } from './ui/icons';
 import type { ConcurList, ConcurListItemV3, ConcurListV3 } from '../types';
 import { refreshListItems } from '../api/listItemsApi';
 import { getListItemsV3, refreshListItemsV3 } from '../api/listItemsV3Api';
