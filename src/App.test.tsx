@@ -51,6 +51,9 @@ vi.mock('./components/LocalitiesView', () => ({
 vi.mock('./components/ReportsView', () => ({
   ReportsView: () => <div>Reports view</div>,
 }));
+vi.mock('./components/ReportBatchView', () => ({
+  ReportBatchView: () => <div>Report batch view</div>,
+}));
 vi.mock('./entities/entityStore', () => ({
   getActiveEntityId: () => activeEntity.id,
   getEntities: () => entities,

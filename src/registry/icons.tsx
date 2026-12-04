@@ -1,4 +1,4 @@
-import { CoinsIcon, FileMagnifyingGlassIcon, GlobeIcon, IdentificationCardIcon, ListDashesIcon, MapPinIcon, ReceiptIcon, StackIcon, UserIcon } from '../components/ui/icons';
+import { CoinsIcon, FileMagnifyingGlassIcon, GlobeIcon, IdentificationCardIcon, ListChecksIcon, ListDashesIcon, MapPinIcon, ReceiptIcon, StackIcon, UserIcon } from '../components/ui/icons';
 
 const iconProps = { size: 20, 'aria-hidden': true } as const;
 
@@ -10,6 +10,7 @@ export const icons = {
   locations: <MapPinIcon {...iconProps} />,
   localities: <GlobeIcon {...iconProps} />,
   reports: <ReceiptIcon {...iconProps} />,
+  'report-batch': <ListChecksIcon {...iconProps} />,
   users: <UserIcon {...iconProps} />,
   'sae-check': <FileMagnifyingGlassIcon {...iconProps} />,
   'api-logs': <ListDashesIcon {...iconProps} />,

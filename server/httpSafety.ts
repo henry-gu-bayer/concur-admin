@@ -53,6 +53,15 @@ export function enforceRequestPolicy(req: RequestLike, res: ResponseLike, policy
 /** Returns null for the generic Concur proxy, whose method must be forwarded unchanged. */
 export function localRoutePolicy(rawUrl: string): RoutePolicy | null {
   const pathname = rawUrl.split('?')[0];
+  // Report batch routes carry a user-supplied Report ID as the last segment of
+  // a GET (…/reports/{reportId}); an ID like "refresh" or "export" must not hit
+  // the suffix rules below, so this prefix is classified explicitly.
+  if (pathname.startsWith('/api/local/report-batch/')) {
+    const isMutation = pathname === '/api/local/report-batch/start'
+      || pathname === '/api/local/report-batch/reports/delete-all'
+      || /^\/api\/local\/report-batch\/runs\/[^/]+\/(cancel|resume|delete)$/.test(pathname);
+    return isMutation ? { methods: ['POST'], sameOrigin: true } : { methods: ['GET'] };
+  }
   if (pathname === '/auth/token' || pathname.startsWith('/api/local/')) {
     const isMutation = pathname.endsWith('/refresh')
       || pathname.endsWith('/profile-refresh')

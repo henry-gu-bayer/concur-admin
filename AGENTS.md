@@ -34,7 +34,7 @@ Key docs:
 ```bash
 npm install            # install dependencies
 npm run dev            # Vite dev server on PORT (default 5173), with the Concur backend middleware
-npm test               # vitest run — full suite (27 files, ~229 tests, ~40 s)
+npm test               # vitest run — full suite (83 files, ~774 tests); on Windows run it from an uppercase C: cwd
 npm run build          # tsc -b (type-check src/) + vite build → dist/
 npm run preview        # serve dist/ on PORT (default 5173; preview has NO backend middleware)
 node scripts/generate-geo-data.mjs   # regenerate src/data/countries.json + subdivisions.json
@@ -91,6 +91,16 @@ select the entity (default: first configured). Endpoints:
   (default `data/integrations/sae/`), against `docs/EXP_SPEC_SAE_V3.md` (`server/saeValidator.ts`,
   layout in `server/saeLayout.ts`). V2 extracts are auto-detected and checked on columns 1–256.
   Findings echo values, so card/bank/contact columns are masked; never return raw rows.
+- `/api/local/report-batch/…` — Report Batch retrieval (`server/concurReportBatch.ts`).
+  `POST start` (`{ reportIds }`, max 500) launches a background run, one per entity; `GET runs`,
+  `GET runs/{runId}`, `GET runs/{runId}/reports/{reportId}` read persisted runs; `POST
+  runs/{runId}/cancel|resume|delete`. Per report: Report v2 owner resolve → Reports v3 header →
+  Identity UUID → Reports v4 header + report exceptions/comments → Expenses v4 → per-expense
+  exceptions, comments, attendees, and the receipt image (saved in the report folder as
+  `<expenseId><extension>`, never inside the JSON). Each report is persisted once as its own folder,
+  `data/<entityId>/reports/<reportFolder>/result.json` (retrieving the ID again overwrites it);
+  batch state is `reports/batches/<runId>/run.json`. `POST reports/delete-all` removes every
+  exported report folder. The client polls instead of streaming.
 
 Key modules:
 
@@ -104,6 +114,9 @@ Key modules:
   before writing.
 - `server/concur{Lists,ListItems,ExpenseGroups,Forms,Localities,Locations}.ts` — per-domain
   fetch/paginate/persist/serve handlers.
+- `server/reportBatch{Concur,Store,Pipeline}.ts` — Report Batch call layer (path builders mirror
+  `src/api/reportsApi.ts`; keep them identical), run store (hashed result file names, validated run
+  IDs), and the per-report step sequence.
 
 ### Frontend — `src/` (React SPA)
 
@@ -111,7 +124,7 @@ Key modules:
   feature = appending one `CategoryDescriptor` here (navigation metadata plus its `render`
   function). The sidebar and main stage consume it without an `App.tsx` routing branch.
 - `src/components/` — one view per category (`ListsView`, `FormsView`, `ExpenseGroupsView`,
-  `LocalitiesView`, `LocationsView`, `ReportsView`, `UsersView`, `ApiLogsView`) plus shared
+  `LocalitiesView`, `LocationsView`, `ReportsView`, `ReportBatchView`, `UsersView`, `ApiLogsView`) plus shared
   shared framework pieces (`CountryRegionPicker`, `ListItemsTree`, async states, virtual tables, …) and a small
   shadcn-style `ui/` kit (`Badge`, `Button`, `Input`, `Modal`, `Tabs`, `Resizable`). Icons are a
   vendored Phosphor subset in `ui/icons.tsx` (no icon package — the corporate proxy blocks them); add

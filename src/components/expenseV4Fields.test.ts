@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expenseV4OnlySections } from './expenseV4Fields';
+import { expenseV4AllSections, expenseV4OnlySections } from './expenseV4Fields';
 import type { ExpenseEntry, ExpenseV4 } from '../types';
 
 const V3: ExpenseEntry = {
@@ -138,5 +138,20 @@ describe('expenseV4OnlySections', () => {
     expect(sections.find((section) => section.title === 'Accounting & controls')?.fields).toEqual([
       { label: 'Expense source · Credit Card Transaction Id', value: 'card-txn-1', mono: true },
     ]);
+  });
+});
+
+describe('expenseV4AllSections', () => {
+  it('lists every v4 field, including ones a v3 entry would hide', () => {
+    const v4: ExpenseV4 = {
+      expenseId: 'exp-uuid-1',
+      vendorDescription: 'Hotel Berlin Mitte',
+      transactionAmount: { value: 800, currencyCode: 'EUR' },
+      businessPurpose: 'Customer visit',
+    };
+    const labels = expenseV4AllSections(v4).flatMap((section) => section.fields.map((field) => field.label));
+    const v3Labels = expenseV4OnlySections(V3, v4).flatMap((section) => section.fields.map((field) => field.label));
+    expect(labels).toEqual(expect.arrayContaining(['Business purpose', ...v3Labels]));
+    expect(labels.length).toBeGreaterThan(v3Labels.length);
   });
 });

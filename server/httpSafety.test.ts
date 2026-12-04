@@ -12,6 +12,17 @@ describe('local endpoint request safety', () => {
     expect(localRoutePolicy('/api/local/users/browse-index/resume')).toEqual({ methods: ['POST'], sameOrigin: true });
     expect(localRoutePolicy('/api/local/users/restart')).toEqual({ methods: ['POST'], sameOrigin: true });
     expect(localRoutePolicy('/api/local/sae/check')).toEqual({ methods: ['POST'], sameOrigin: true });
+    const run = '/api/local/report-batch/runs/20261203T140501Z-abcdef';
+    expect(localRoutePolicy('/api/local/report-batch/start')).toEqual({ methods: ['POST'], sameOrigin: true });
+    for (const action of ['cancel', 'resume', 'delete']) {
+      expect(localRoutePolicy(`${run}/${action}`)).toEqual({ methods: ['POST'], sameOrigin: true });
+    }
+    expect(localRoutePolicy('/api/local/report-batch/reports/delete-all')).toEqual({ methods: ['POST'], sameOrigin: true });
+    expect(localRoutePolicy('/api/local/report-batch/runs')).toEqual({ methods: ['GET'] });
+    expect(localRoutePolicy(run)).toEqual({ methods: ['GET'] });
+    // A Report ID that happens to look like a mutation suffix stays a GET.
+    expect(localRoutePolicy(`${run}/reports/refresh`)).toEqual({ methods: ['GET'] });
+    expect(localRoutePolicy(`${run}/reports/export`)).toEqual({ methods: ['GET'] });
     const res = response();
     expect(enforceRequestPolicy({ method: 'GET', headers: {} }, res, localRoutePolicy('/api/local/locations/refresh')!)).toBe(false);
     expect(res.writeHead).toHaveBeenCalledWith(405, expect.objectContaining({ Allow: 'POST' }));

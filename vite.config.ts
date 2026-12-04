@@ -69,6 +69,17 @@ import {
   handleRefreshTravelProfiles,
 } from './server/concurTravelProfiles';
 import { handleSaeCheck } from './server/saeCheck';
+import {
+  handleCancelReportBatch,
+  handleDeleteAllReportResults,
+  handleDeleteReportBatch,
+  handleGetReportBatch,
+  handleGetReportBatchFile,
+  handleGetReportBatchResult,
+  handleListReportBatches,
+  handleResumeReportBatch,
+  handleStartReportBatch,
+} from './server/concurReportBatch';
 import { createEntityRegistry } from './server/entities';
 import { enforceRequestPolicy, localRoutePolicy } from './server/httpSafety';
 
@@ -135,6 +146,8 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
         const spendProfileDetailMatch = url.match(/^\/api\/local\/spend-profiles\/detail\/([^/?]+)(?:\?.*)?$/);
         const travelProfileDetailMatch = url.match(/^\/api\/local\/travel-profiles\/detail\/([^/?]+)(?:\?.*)?$/);
         const userProfileRefreshMatch = url.match(/^\/api\/local\/users\/([^/?]+)\/profile-refresh(?:\?.*)?$/);
+        const reportBatchRunMatch = url.match(/^\/api\/local\/report-batch\/runs\/([^/?]+)(?:\/(cancel|resume|delete)|\/reports\/([^/?]+))?(?:\?.*)?$/);
+        const reportBatchFileMatch = url.match(/^\/api\/local\/report-batch\/reports\/([^/?]+)\/files\/([^/?]+)(?:\?.*)?$/);
         const decodedItemId = itemsMatch ? decodeRouteSegment(itemsMatch[1]) : null;
         const decodedItemV3Id = itemsV3Match ? decodeRouteSegment(itemsV3Match[1]) : null;
         const decodedUserLogin = userGroupMatch ? decodeRouteSegment(userGroupMatch[1]) : null;
@@ -142,6 +155,20 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
         const decodedSpendProfileId = spendProfileDetailMatch ? decodeRouteSegment(spendProfileDetailMatch[1]) : null;
         const decodedTravelProfileId = travelProfileDetailMatch ? decodeRouteSegment(travelProfileDetailMatch[1]) : null;
         const decodedUserProfileRefreshId = userProfileRefreshMatch ? decodeRouteSegment(userProfileRefreshMatch[1]) : null;
+        const decodedBatchRunId = reportBatchRunMatch ? decodeRouteSegment(reportBatchRunMatch[1]) : null;
+        const decodedBatchReportId = reportBatchRunMatch?.[3] ? decodeRouteSegment(reportBatchRunMatch[3]) : null;
+        const decodedBatchFileReportId = reportBatchFileMatch ? decodeRouteSegment(reportBatchFileMatch[1]) : null;
+        const decodedBatchFileName = reportBatchFileMatch ? decodeRouteSegment(reportBatchFileMatch[2]) : null;
+        if ((reportBatchFileMatch && decodedBatchFileReportId === null) || (reportBatchFileMatch && decodedBatchFileName === null)) {
+          res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ error: 'Invalid encoded path parameter' }));
+          return;
+        }
+        if ((reportBatchRunMatch && decodedBatchRunId === null) || (reportBatchRunMatch?.[3] && decodedBatchReportId === null)) {
+          res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ error: 'Invalid encoded path parameter' }));
+          return;
+        }
         if ((itemsMatch && decodedItemId === null) || (itemsV3Match && decodedItemV3Id === null) || (userGroupMatch && decodedUserLogin === null) || (apiLogMatch && decodedLogName === null) || (spendProfileDetailMatch && decodedSpendProfileId === null) || (travelProfileDetailMatch && decodedTravelProfileId === null) || (userProfileRefreshMatch && decodedUserProfileRefreshId === null)) {
           res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
           res.end(JSON.stringify({ error: 'Invalid encoded path parameter' }));
@@ -315,6 +342,21 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
           handleRefreshActiveUsers(res, entityId);
         } else if (url.startsWith('/api/local/users')) {
           handleGetActiveUsers(res, entityId);
+        } else if (url.split('?')[0] === '/api/local/report-batch/start') {
+          handleStartReportBatch(req, res, entityId);
+        } else if (url.split('?')[0] === '/api/local/report-batch/reports/delete-all') {
+          handleDeleteAllReportResults(res, entityId);
+        } else if (url.split('?')[0] === '/api/local/report-batch/runs') {
+          handleListReportBatches(res, entityId);
+        } else if (reportBatchFileMatch) {
+          handleGetReportBatchFile(res, entityId, decodedBatchFileReportId!, decodedBatchFileName!);
+        } else if (reportBatchRunMatch) {
+          const action = reportBatchRunMatch[2];
+          if (action === 'cancel') handleCancelReportBatch(res, entityId, decodedBatchRunId!);
+          else if (action === 'resume') handleResumeReportBatch(res, entityId, decodedBatchRunId!);
+          else if (action === 'delete') handleDeleteReportBatch(res, entityId, decodedBatchRunId!);
+          else if (reportBatchRunMatch[3]) handleGetReportBatchResult(res, entityId, decodedBatchRunId!, decodedBatchReportId!);
+          else handleGetReportBatch(res, entityId, decodedBatchRunId!);
         } else if (url === '/api/local/sae/check') {
           const chunks: Buffer[] = [];
           req.on('data', (chunk: Buffer) => chunks.push(chunk));

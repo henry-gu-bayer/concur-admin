@@ -5,6 +5,7 @@ import { FormsView } from '../components/FormsView';
 import { ListsView } from '../components/ListsView';
 import { LocalitiesView } from '../components/LocalitiesView';
 import { LocationsView } from '../components/LocationsView';
+import { ReportBatchView } from '../components/ReportBatchView';
 import { ReportsView } from '../components/ReportsView';
 import { SaeCheckView } from '../components/SaeCheckView';
 import { UsersView } from '../components/UsersView';
@@ -75,6 +76,16 @@ export const categories: CategoryDescriptor[] = [
     description: 'Search expense report headers live via Reports v3 by login ID or exact report ID (Report ID alone resolves the owner via Report v2), with an advance search for approver login ID, approval/payment status, country, date ranges, has-images/has-attendees, and expense type code; drill into a report to retrieve its expense entries (Entries v3).',
     icon: icons.reports,
     render: () => <ReportsView />,
+  },
+
+  {
+    id: 'report-batch',
+    label: 'Report Batch',
+    group: 'Expense',
+    summary: 'Retrieve many reports by ID and browse them locally.',
+    description: 'Paste or upload (CSV/TXT) a list of Report IDs. The server resolves each owner via Report v2, retrieves the Reports v3 header with the Reports v4 supplement and report-level v4 exceptions and comments, and every Expenses v4 entry with its attendees, exceptions, and comments. Runs are stored locally per entity until you delete them.',
+    icon: icons['report-batch'],
+    render: () => <ReportBatchView />,
   },
 
   {

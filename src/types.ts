@@ -1692,3 +1692,79 @@ export interface SpendUserProfile {
   'urn:ietf:params:scim:schemas:extension:spend:2.0:Delegate'?: SpendDelegateExtension;
   'urn:ietf:params:scim:schemas:extension:spend:2.0:Role'?: SpendRoleExtension;
 }
+
+/* ── Report Batch — persisted batch retrieval runs ──────────────────── */
+/* Mirrors server/reportBatchStore.ts field-for-field; keep both identical. */
+
+export type ReportBatchRowStatus = 'pending' | 'running' | 'complete' | 'partial' | 'failed';
+export type ReportBatchFailedStep = 'resolve-owner' | 'header-v3' | 'identity' | 'expenses-v4';
+export type ReportBatchRunState = 'running' | 'cancelling' | 'cancelled' | 'complete' | 'interrupted';
+
+export interface ReportBatchRow {
+  reportId: string;
+  status: ReportBatchRowStatus;
+  ownerLoginId?: string;
+  reportName?: string;
+  approvalStatus?: string;
+  paymentStatus?: string;
+  total?: number;
+  currencyCode?: string;
+  submitDate?: string;
+  expenseCount?: number;
+  failedStep?: ReportBatchFailedStep;
+  error?: string;
+  sectionErrors?: number;
+  retrievedAt?: string;
+}
+
+export type ReportBatchCounts = Record<ReportBatchRowStatus, number> & { total: number };
+
+export interface ReportBatchRunView {
+  version: 1;
+  id: string;
+  entityId: string;
+  createdAt: string;
+  updatedAt: string;
+  state: ReportBatchRunState;
+  lastHeartbeatAt: string;
+  lastError?: string;
+  rows: ReportBatchRow[];
+  counts: ReportBatchCounts;
+}
+
+export type ReportBatchRunSummary = Omit<ReportBatchRunView, 'rows'>;
+
+/**
+ * ok — retrieved data; none — an indicator ruled it out (not called) or
+ * Concur answered 404; unavailable — the call failed, only the status is kept.
+ */
+export type ReportBatchSection<T> = { state: 'ok'; data: T } | { state: 'none' } | { state: 'unavailable'; status?: number };
+
+export interface ReportBatchReceipt {
+  fileName: string;
+  contentType: string;
+  bytes: number;
+}
+
+export interface ReportBatchExpenseResult {
+  expense: ExpenseV4;
+  entryId?: string;
+  exceptions: ReportBatchSection<ReportExceptionV4[]>;
+  comments: ReportBatchSection<ReportCommentV4[]>;
+  attendees: ReportBatchSection<{ attendees: ExpenseAttendeeV4[]; noShowAttendeeCount: number }>;
+  receipt?: ReportBatchSection<ReportBatchReceipt>;
+}
+
+export interface ReportBatchResult {
+  reportId: string;
+  retrievedAt: string;
+  ownerLoginId: string | null;
+  identityUserId: string | null;
+  headerV3: ExpenseReport | null;
+  headerV4: ReportBatchSection<ExpenseReportV4>;
+  reportExceptions: ReportBatchSection<ReportExceptionV4[]>;
+  reportComments: ReportBatchSection<ReportCommentV4[]>;
+  expenses: ReportBatchExpenseResult[];
+  failedStep?: ReportBatchFailedStep;
+  error?: string;
+}

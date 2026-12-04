@@ -142,6 +142,15 @@ function allObjectFields(record: Record<string, unknown> | null | undefined, pre
   });
 }
 
+/**
+ * Every non-empty Expenses v4 field, grouped, for views that have no Entries
+ * v3 payload (Report Batch retrieves v4 only). expenseV4OnlySections omits
+ * only what the v3 entry already shows, so an empty v3 baseline omits nothing.
+ */
+export function expenseV4AllSections(expenseV4: ExpenseV4): ExpenseV4OnlySection[] {
+  return expenseV4OnlySections({} as ExpenseEntry, expenseV4);
+}
+
 /** Compare Expenses v4 to the Entries v3 payload and return only non-empty additions, grouped. */
 export function expenseV4OnlySections(entryV3: ExpenseEntry, expenseV4: ExpenseV4): ExpenseV4OnlySection[] {
   const transaction = fieldsFor(entryV3, expenseV4, TRANSACTION);
