@@ -4,7 +4,7 @@
  * persisted runs, so no Concur call is made from here.
  */
 import { entityRequestHeaders } from '../entities/entityStore';
-import type { ReportBatchResult, ReportBatchRunSummary, ReportBatchRunView } from '../types';
+import type { ReportBatchAllRow, ReportBatchResult, ReportBatchRunSummary, ReportBatchRunView } from '../types';
 
 const BASE = '/api/local/report-batch';
 
@@ -43,6 +43,11 @@ export async function listReportBatches(): Promise<ReportBatchRunSummary[]> {
   return (await request<{ runs: ReportBatchRunSummary[] }>('/runs')).runs;
 }
 
+/** Every report across every run, one row per Report ID, newest retrieval first. */
+export async function listAllReportRows(): Promise<ReportBatchAllRow[]> {
+  return (await request<{ rows: ReportBatchAllRow[] }>('/reports')).rows;
+}
+
 export async function getReportBatch(runId: string): Promise<ReportBatchRunView> {
   return (await request<{ run: ReportBatchRunView }>(runPath(runId))).run;
 }
@@ -69,4 +74,13 @@ export async function deleteReportBatch(runId: string): Promise<void> {
  */
 export async function deleteAllReportResults(): Promise<number> {
   return (await request<{ deleted: number }>('/reports/delete-all', 'POST', {})).deleted;
+}
+
+/**
+ * Delete the exported folders for the selected Report IDs. Every batch row
+ * holding one of them becomes "not retrieved" server-side. Returns the IDs
+ * actually removed (an ID with no exported folder is not in the list).
+ */
+export async function deleteSelectedReportResults(reportIds: string[]): Promise<string[]> {
+  return (await request<{ deleted: string[] }>('/reports/delete', 'POST', { reportIds })).deleted;
 }

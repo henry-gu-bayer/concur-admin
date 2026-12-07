@@ -10,11 +10,20 @@ vi.mock('./reportBatchPipeline', () => ({ processReport }));
 vi.mock('./reportBatchConcur', () => ({ createConcurClient }));
 
 import {
-  cancelReportBatch, deleteAllReportResults, handleCancelReportBatch, handleDeleteAllReportResults, handleDeleteReportBatch, handleGetReportBatch, handleGetReportBatchResult,
+  cancelReportBatch, deleteAllReportResults, deleteSelectedReportResults, handleCancelReportBatch, handleDeleteAllReportResults,
+  handleDeleteReportBatch, handleDeleteSelectedReportResults, handleGetReportBatch, handleGetReportBatchResult,
   handleListReportBatches, handleResumeReportBatch, handleStartReportBatch, REPORT_BATCH_BODY_LIMIT, REPORT_BATCH_MAX_IDS,
   resumeReportBatch, startReportBatch, validateReportIds, waitForReportBatchIdle,
 } from './concurReportBatch';
-import { readResult, readRun, writeRun, REPORT_BATCH_STALL_MS, createRun } from './reportBatchStore';
+import { listRuns, readResult, readRun, writeResult, writeRun, REPORT_BATCH_STALL_MS, createRun } from './reportBatchStore';
+
+/** A stored result for one report, as the runner would have written it. */
+function writeResultForTest(reportId: string): void {
+  writeResult('us-uat', {
+    reportId, retrievedAt: '2026-12-04T00:00:00.000Z', ownerLoginId: 'o', identityUserId: null, headerV3: null, headerV4: { state: 'none' },
+    reportExceptions: { state: 'none' }, reportComments: { state: 'none' }, expenses: [],
+  });
+}
 
 let dataDirectory = '';
 
@@ -269,6 +278,30 @@ describe('report batch HTTP handlers', () => {
     expect(res.body).toEqual({ deleted: 2 });
     expect(readResult('us-uat', 'r1')).toBeNull();
     expect(readRun('us-uat', view.id)?.rows.every((row) => row.status === 'complete')).toBe(true);
+  });
+
+  it('deletes only the selected reports and marks their rows not retrieved', async () => {
+    startReportBatch('us-uat', ['r1', 'r2']);
+    await waitForReportBatchIdle('us-uat');
+    writeResultForTest('r1');
+    writeResultForTest('r2');
+
+    const res = fakeRes();
+    handleDeleteSelectedReportResults(fakeReq(JSON.stringify({ reportIds: ['r1', 'unknown'] })), res, 'us-uat');
+    await settle(res);
+    expect(res).toMatchObject({ status: 200, body: { deleted: ['r1'], requested: 2 } });
+    expect(readResult('us-uat', 'r1')).toBeNull();
+    expect(readResult('us-uat', 'r2')).not.toBeNull();
+    expect(listRuns('us-uat', () => false)[0].counts.pending).toBe(1);
+  });
+
+  it('rejects an invalid selected-delete body', async () => {
+    for (const body of ['{', JSON.stringify({ reportIds: [] }), JSON.stringify({ reportIds: ['a/b'] }), JSON.stringify({})]) {
+      const res = fakeRes();
+      handleDeleteSelectedReportResults(fakeReq(body), res, 'us-uat');
+      await settle(res);
+      expect(res.status).toBe(400);
+    }
   });
 
   it('refuses to delete all reports while a run is active', async () => {

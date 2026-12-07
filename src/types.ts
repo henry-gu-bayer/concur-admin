@@ -1734,6 +1734,13 @@ export interface ReportBatchRunView {
 
 export type ReportBatchRunSummary = Omit<ReportBatchRunView, 'rows'>;
 
+/** One row of the all-reports view: the newest run that mentions the report. */
+export interface ReportBatchAllRow extends ReportBatchRow {
+  /** `null` when the report was exported by a run that is no longer listed. */
+  runId: string | null;
+  runCreatedAt: string | null;
+}
+
 /**
  * ok — retrieved data; none — an indicator ruled it out (not called) or
  * Concur answered 404; unavailable — the call failed, only the status is kept.

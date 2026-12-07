@@ -2,8 +2,9 @@ import { ChangeEvent, useCallback, useContext, useEffect, useMemo, useRef, useSt
 import {
   cancelReportBatch,
   deleteAllReportResults,
-  deleteReportBatch,
+  deleteSelectedReportResults,
   getReportBatch,
+  listAllReportRows,
   listReportBatches,
   ReportBatchActiveError,
   resumeReportBatch,
@@ -11,7 +12,7 @@ import {
 } from '../api/reportBatchApi';
 import { getActiveEntityId } from '../entities/entityStore';
 import { WorkspaceVisible } from '../state/workspaceVisibility';
-import type { ReportBatchRow, ReportBatchRowStatus, ReportBatchRunState, ReportBatchRunSummary, ReportBatchRunView } from '../types';
+import type { ReportBatchAllRow, ReportBatchRow, ReportBatchRowStatus, ReportBatchRunState, ReportBatchRunSummary, ReportBatchRunView } from '../types';
 import { fmtAmount, fmtDate, FAILED_STEP_LABELS, ReportBatchDetail } from './ReportBatchDetail';
 import { parseReportIdFile, parseReportIdText, REPORT_BATCH_MAX_FILE_BYTES, REPORT_BATCH_MAX_IDS, type ParsedReportIds } from './reportBatchInput';
 import { reportBatchViewSessions, type ReportBatchStatusFilter } from './reportBatchSessionCache';
@@ -25,6 +26,9 @@ import { useVirtualTableRows, VIRTUAL_TABLE_ROW_HEIGHT } from './useVirtualTable
 
 /** Poll while a run is active; the server persists every report as it finishes. */
 export const REPORT_BATCH_POLL_MS = 2_000;
+
+/** Run-selector value for the all-reports view; run IDs never contain a slash. */
+const ALL_REPORTS = '__all__';
 
 const ROW_STATUS: Record<ReportBatchRowStatus, { label: string; tone: BadgeTone }> = {
   complete: { label: 'Complete', tone: 'success' },
@@ -51,6 +55,7 @@ const STATUS_FILTERS: { id: ReportBatchStatusFilter; label: string }[] = [
 ];
 
 const COLUMNS: { key: string; label: string; width: number }[] = [
+  { key: 'check', label: '', width: 36 },
   { key: 'reportId', label: 'Report ID', width: 190 },
   { key: 'owner', label: 'Owner login', width: 190 },
   { key: 'name', label: 'Report name', width: 200 },
@@ -62,6 +67,16 @@ const COLUMNS: { key: string; label: string; width: number }[] = [
   { key: 'status', label: 'Status', width: 110 },
 ];
 const TABLE_WIDTH = COLUMNS.reduce((sum, column) => sum + column.width, 0);
+
+/** Same shape as the retrieval bar's own clock: `45s`, `12m 05s`, `2h 03m`. */
+export function formatElapsed(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours) return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  return minutes ? `${minutes}m ${String(seconds).padStart(2, '0')}s` : `${seconds}s`;
+}
 
 function isActive(state?: ReportBatchRunState): boolean {
   return state === 'running' || state === 'cancelling';
@@ -100,16 +115,28 @@ export function ReportBatchView() {
   const [runsError, setRunsError] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(session?.selectedRunId ?? null);
   const [run, setRun] = useState<ReportBatchRunView | null>(null);
+  const runRef = useRef<ReportBatchRunView | null>(null);
+  runRef.current = run;
   const [runError, setRunError] = useState<string | null>(null);
+  // Reports are exported once each, so the table defaults to every report ever
+  // retrieved, not just the reports of the newest batch. A single batch can
+  // still be selected from the run list to see its own progress.
+  const [showAllReports, setShowAllReports] = useState(session?.showAllReports ?? true);
+  const [allRows, setAllRows] = useState<ReportBatchAllRow[] | null>(null);
+  const [allRowsError, setAllRowsError] = useState<string | null>(null);
 
   const [inputOpen, setInputOpen] = useState(false);
   const [inputText, setInputText] = useState('');
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'start' | 'cancel' | 'resume' | 'delete' | 'delete-all' | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState<'start' | 'cancel' | 'resume' | 'delete-all' | 'delete-selected' | null>(null);
+  // Live clock for an active run's elapsed time; setInterval starts ticking in the progress bar.
+  const [runClock, setRunClock] = useState(() => Date.now());
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
+  // Reports checked for deletion, independent of the detail selection.
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [statusFilter, setStatusFilter] = useState<ReportBatchStatusFilter>(session?.statusFilter ?? 'all');
@@ -117,17 +144,42 @@ export function ReportBatchView() {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(session?.selectedReportId ?? null);
 
   const parsed = useMemo(() => parseReportIdText(inputText), [inputText]);
+  const activeRows = useMemo(
+    () => (showAllReports ? allRows ?? [] : run?.rows ?? []),
+    [showAllReports, allRows, run],
+  );
   const filteredRows = useMemo(() => {
     const text = textFilter.trim().toLowerCase();
-    return (run?.rows ?? []).filter((row) => rowMatches(row, statusFilter, text));
-  }, [run, statusFilter, textFilter]);
+    return activeRows.filter((row) => rowMatches(row, statusFilter, text));
+  }, [activeRows, statusFilter, textFilter]);
   const virtualRows = useVirtualTableRows({ rowCount: filteredRows.length, headerHeight: 36, initialScrollTop: session?.scrollTop ?? 0 });
   const visibleRows = filteredRows.slice(virtualRows.range.start, virtualRows.range.end);
-  const selectedRow = run?.rows.find((row) => row.reportId === selectedReportId) ?? null;
+  const selectedRow = activeRows.find((row) => row.reportId === selectedReportId) ?? null;
+  // A report in the all-reports table opens through the batch that produced it.
+  const selectedRunForDetail = showAllReports ? (selectedRow as ReportBatchAllRow | null)?.runId ?? null : selectedRunId;
+
+  // Only checked IDs still present in this run count, so a re-selected run
+  // never carries a stale check into a delete.
+  const checkedRows = useMemo(() => {
+    const present = new Set(activeRows.map((row) => row.reportId));
+    return [...checked].filter((id) => present.has(id));
+  }, [checked, activeRows]);
+  const toggleChecked = (reportId: string) => setChecked((current) => {
+    const next = new Set(current);
+    if (next.has(reportId)) next.delete(reportId); else next.add(reportId);
+    return next;
+  });
+  const allFilteredChecked = filteredRows.length > 0 && filteredRows.every((row) => checked.has(row.reportId));
+  const toggleAllFiltered = () => setChecked((current) => {
+    const next = new Set(current);
+    if (allFilteredChecked) filteredRows.forEach((row) => next.delete(row.reportId));
+    else filteredRows.forEach((row) => next.add(row.reportId));
+    return next;
+  });
 
   useEffect(() => {
-    reportBatchViewSessions.set(entityId, { selectedRunId, statusFilter, textFilter, selectedReportId, scrollTop: virtualRows.scrollTop });
-  }, [entityId, selectedRunId, statusFilter, textFilter, selectedReportId, virtualRows.scrollTop]);
+    reportBatchViewSessions.set(entityId, { selectedRunId, showAllReports, statusFilter, textFilter, selectedReportId, scrollTop: virtualRows.scrollTop });
+  }, [entityId, selectedRunId, showAllReports, statusFilter, textFilter, selectedReportId, virtualRows.scrollTop]);
 
   const refreshRuns = useCallback(async (preferRunId?: string | null) => {
     try {
@@ -137,6 +189,9 @@ export function ReportBatchView() {
       setSelectedRunId((current) => {
         const wanted = preferRunId === undefined ? current : preferRunId;
         if (wanted && list.some((item) => item.id === wanted)) return wanted;
+        // A run started moments ago may not be in the list yet; keep it as the
+        // selected run rather than silently dropping to the newest listed one.
+        if (wanted && runRef.current?.id === wanted) return wanted;
         return list[0]?.id ?? null;
       });
       if (list.length === 0) setInputOpen(true);
@@ -146,6 +201,17 @@ export function ReportBatchView() {
   }, []);
 
   useEffect(() => { void refreshRuns(); }, [refreshRuns]);
+
+  const refreshAllRows = useCallback(async () => {
+    try {
+      setAllRows(await listAllReportRows());
+      setAllRowsError(null);
+    } catch (error) {
+      setAllRowsError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  useEffect(() => { void refreshAllRows(); }, [refreshAllRows]);
 
   // Load the selected run.
   useEffect(() => {
@@ -167,17 +233,22 @@ export function ReportBatchView() {
         .then((loaded) => {
           setRun((current) => (current?.id === loaded.id ? loaded : current));
           setRuns((current) => current?.map((item) => (item.id === loaded.id ? toSummary(loaded) : item)) ?? current);
+          // Newly retrieved reports must appear in the all-reports table.
+          if (showAllReports) void refreshAllRows();
         })
         .catch(() => { /* transient; the next tick retries */ });
     }, REPORT_BATCH_POLL_MS);
     return () => clearInterval(timer);
-  }, [activeRunId, visible]);
+  }, [activeRunId, visible, showAllReports, refreshAllRows]);
 
-  const selectRun = (runId: string) => {
+  /** `null` selects the all-reports view. */
+  const selectRun = (runId: string | null) => {
+    setShowAllReports(runId === null);
     setSelectedRunId(runId);
     setSelectedReportId(null);
     setNotice(null);
     virtualRows.resetScroll();
+    if (runId === null) void refreshAllRows();
   };
 
   const applyRun = (next: ReportBatchRunView) => {
@@ -212,10 +283,14 @@ export function ReportBatchView() {
     try {
       const started = await startReportBatch(parsed.ids);
       applyRun(started);
+      // Stay on (or return to) the all-reports table: the new batch's rows join
+      // it as the poll picks them up. Its own progress is in the run bar.
+      setShowAllReports(true);
       setSelectedReportId(null);
       setInputText('');
       setFileNote(null);
       setInputOpen(false);
+      void refreshAllRows();
       virtualRows.resetScroll();
     } catch (error) {
       if (error instanceof ReportBatchActiveError) {
@@ -247,16 +322,32 @@ export function ReportBatchView() {
     }
   };
 
-  const remove = async () => {
-    if (!run) return;
-    setBusy('delete');
+  /**
+   * Delete the exported folders of the checked reports. Rows that lost their
+   * folder become "not retrieved" server-side; refresh the run so the table
+   * says so immediately.
+   */
+  const removeSelected = async () => {
+    const ids = checkedRows;
+    if (ids.length === 0) return;
+    setBusy('delete-selected');
     try {
-      await deleteReportBatch(run.id);
-      setConfirmDelete(false);
-      setSelectedReportId(null);
-      await refreshRuns(null);
+      const deleted = await deleteSelectedReportResults(ids);
+      const missing = ids.length - deleted.length;
+      setConfirmDeleteSelected(false);
+      setChecked(new Set());
+      setSelectedReportId((current) => (current && deleted.includes(current) ? null : current));
+      setNotice([
+        `${deleted.length} exported ${deleted.length === 1 ? 'report' : 'reports'} deleted.`,
+        missing ? `${missing} had no exported data.` : '',
+        'Resume a batch to retrieve them again.',
+      ].filter(Boolean).join(' '));
+      if (selectedRunId) {
+        try { setRun(await getReportBatch(selectedRunId)); } catch { /* the next poll or reload refreshes it */ }
+      }
+      await refreshAllRows();
     } catch (error) {
-      setConfirmDelete(false);
+      setConfirmDeleteSelected(false);
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(null);
@@ -277,6 +368,7 @@ export function ReportBatchView() {
       if (selectedRunId) {
         try { setRun(await getReportBatch(selectedRunId)); } catch { /* the next poll or reload refreshes it */ }
       }
+      await refreshAllRows();
     } catch (error) {
       setConfirmDeleteAll(false);
       setNotice(error instanceof Error ? error.message : String(error));
@@ -292,7 +384,21 @@ export function ReportBatchView() {
     previousState.current = run?.state;
   }, [run, refreshRuns]);
 
+  // Measured from the run's own start time, so the figure is right when a run is
+  // reopened mid-flight (or after a reload) instead of counting from mount.
+  useEffect(() => {
+    if (!run || !isActive(run.state) || !visible) return;
+    setRunClock(Date.now());
+    const timer = setInterval(() => setRunClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [run?.id, run?.state, visible]);
+  // Re-anchor on every run payload (poll, re-select, action response) so the
+  // figure never lags behind the server's state.
+  useEffect(() => setRunClock(Date.now()), [run?.id, run?.updatedAt]);
+
   const counts = run?.counts;
+  const startedAt = run ? Date.parse(run.createdAt) : Number.NaN;
+  const elapsedMs = run && Number.isFinite(startedAt) ? Math.max(0, runClock - startedAt) : undefined;
   const processed = counts ? counts.complete + counts.partial + counts.failed : 0;
   const retryable = counts ? counts.failed + counts.partial + counts.pending + counts.running : 0;
   const canStart = parsed.ids.length > 0 && !parsed.overCap && busy === null;
@@ -355,7 +461,16 @@ export function ReportBatchView() {
             <colgroup>{COLUMNS.map((column) => <col key={column.key} style={{ width: column.width }} />)}</colgroup>
             <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
               <tr className="h-9 border-b text-left text-muted-foreground">
-                {COLUMNS.map((column) => <th key={column.key} scope="col" className="border-r px-2 font-medium">{column.label}</th>)}
+                {COLUMNS.map((column) => column.key === 'check' ? (
+                  <th key={column.key} scope="col" className="border-r px-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all reports in view"
+                      checked={allFilteredChecked}
+                      onChange={toggleAllFiltered}
+                    />
+                  </th>
+                ) : <th key={column.key} scope="col" className="border-r px-2 font-medium">{column.label}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -368,6 +483,14 @@ export function ReportBatchView() {
                   : row.status === 'partial' ? `${row.sectionErrors ?? 0} section(s) failed` : undefined;
                 return (
                   <tr key={row.reportId} aria-selected={selected} style={{ height: VIRTUAL_TABLE_ROW_HEIGHT }} className={`cursor-pointer border-b ${selected ? 'bg-primary/10' : 'hover:bg-accent/50'}`} onClick={() => setSelectedReportId(row.reportId)}>
+                    <td className="border-r px-2 py-1.5 text-center" onClick={(event) => event.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${row.reportId} for deletion`}
+                        checked={checked.has(row.reportId)}
+                        onChange={() => toggleChecked(row.reportId)}
+                      />
+                    </td>
                     <td className="truncate border-r px-2 py-2 font-mono text-[10px]">{row.reportId}</td>
                     <td className="truncate border-r px-2 py-2 font-mono text-[10px] text-muted-foreground">{row.ownerLoginId ?? '—'}</td>
                     <td className="truncate border-r px-2 py-2">{row.reportName ?? '—'}</td>
@@ -399,10 +522,11 @@ export function ReportBatchView() {
             {runs.length > 0 && (
               <select
                 aria-label="Batch run"
-                value={selectedRunId ?? ''}
-                onChange={(event) => selectRun(event.target.value)}
+                value={showAllReports ? ALL_REPORTS : selectedRunId ?? ''}
+                onChange={(event) => selectRun(event.target.value === ALL_REPORTS ? null : event.target.value)}
                 className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <option value={ALL_REPORTS}>All reports · {allRows === null ? '…' : allRows.length}</option>
                 {runs.map((item) => <option key={item.id} value={item.id}>{runLabel(item)}</option>)}
               </select>
             )}
@@ -416,8 +540,15 @@ export function ReportBatchView() {
                   {run.state === 'complete' ? 'Retry failed' : 'Resume'}
                 </Button>
               )}
-              {run && !isActive(run.state) && (
-                <Button variant="outline" size="sm" onClick={() => setConfirmDelete(true)}>Delete run</Button>
+              {run && checkedRows.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isActive(run.state) || busy !== null}
+                  onClick={() => setConfirmDeleteSelected(true)}
+                >
+                  Delete selected ({checkedRows.length})
+                </Button>
               )}
               <Button
                 variant="outline"
@@ -445,12 +576,14 @@ export function ReportBatchView() {
               label="Retrieving reports"
               detail={`${processed} of ${run.counts.total} reports · ${run.counts.failed} failed · ${run.counts.partial} partial`}
               percent={run.counts.total ? Math.round((processed / run.counts.total) * 100) : 0}
+              elapsedMs={elapsedMs}
             />
           )}
           {run && !isActive(run.state) && (
             <p className="mb-2 text-xs text-muted-foreground" aria-live="polite">
               {processed} of {run.counts.total} reports retrieved · {run.counts.complete} complete · {run.counts.partial} partial · {run.counts.failed} failed
               {run.counts.pending + run.counts.running > 0 ? ` · ${run.counts.pending + run.counts.running} not retrieved` : ''}
+              {elapsedMs === undefined ? '' : ` · ${formatElapsed(elapsedMs)} elapsed`}
             </p>
           )}
 
@@ -458,11 +591,15 @@ export function ReportBatchView() {
             <EmptyPanel title="No batches yet" message="Paste or upload Report IDs to start a batch." />
           )}
           {runError && <ErrorPanel title="Could not read this batch" message={runError} onRetry={() => selectedRunId && selectRun(selectedRunId)} />}
-          {run && !runError && (
+          {showAllReports && allRowsError && <ErrorPanel title="Could not read the exported reports" message={allRowsError} onRetry={() => void refreshAllRows()} />}
+          {runs.length === 0 && !inputOpen && (allRows?.length ?? 0) > 0 && (
+            <EmptyPanel title="No batches yet" message="These reports were exported by earlier runs. Paste or upload Report IDs to retrieve more." />
+          )}
+          {!runError && !(showAllReports && allRowsError) && (showAllReports ? allRows !== null : run !== null) && (
             <div className="min-h-0 flex-1">
               <ResizableDetailLayout
                 list={list}
-                detail={<ReportBatchDetail runId={run.id} row={selectedRow} />}
+                detail={<ReportBatchDetail runId={selectedRunForDetail} row={selectedRow} />}
                 label="Resize batch results and report detail"
                 initialListPercent={60}
               />
@@ -472,18 +609,20 @@ export function ReportBatchView() {
       )}
 
       <Modal
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
-        title="Delete this batch run?"
-        description="The stored results for every report in this run are removed from this computer. Concur is not changed."
+        open={confirmDeleteSelected}
+        onClose={() => setConfirmDeleteSelected(false)}
+        title="Delete the selected reports?"
+        description="The exported data and receipts for the checked reports are removed from this computer. Their rows in every batch become not retrieved; Resume re-fetches them. Concur is not changed."
         footer={(
           <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>Keep run</Button>
-            <Button variant="destructive" size="sm" loading={busy === 'delete'} onClick={() => void remove()}>Delete run</Button>
+            <Button variant="outline" size="sm" onClick={() => setConfirmDeleteSelected(false)}>Keep reports</Button>
+            <Button variant="destructive" size="sm" loading={busy === 'delete-selected'} onClick={() => void removeSelected()}>
+              Delete {checkedRows.length} {checkedRows.length === 1 ? 'report' : 'reports'}
+            </Button>
           </div>
         )}
       >
-        {run && <p className="text-xs text-muted-foreground">{runLabel(toSummary(run))}</p>}
+        <p className="break-all font-mono text-xs text-muted-foreground">{checkedRows.slice(0, 12).join(', ')}{checkedRows.length > 12 ? `, … (+${checkedRows.length - 12})` : ''}</p>
       </Modal>
 
       <Modal

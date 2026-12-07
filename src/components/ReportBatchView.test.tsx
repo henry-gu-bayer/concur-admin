@@ -8,10 +8,11 @@ const api = vi.hoisted(() => ({
   startReportBatch: vi.fn(),
   listReportBatches: vi.fn(),
   getReportBatch: vi.fn(),
+  listAllReportRows: vi.fn(),
   getReportBatchResult: vi.fn(),
   cancelReportBatch: vi.fn(),
   resumeReportBatch: vi.fn(),
-  deleteReportBatch: vi.fn(),
+  deleteSelectedReportResults: vi.fn(),
   deleteAllReportResults: vi.fn(),
 }));
 
@@ -25,10 +26,12 @@ import { ReportBatchView, REPORT_BATCH_POLL_MS } from './ReportBatchView';
 import { clearReportBatchResultCache } from './ReportBatchDetail';
 import { reportBatchViewSessions } from './reportBatchSessionCache';
 
-function makeRun(rows: ReportBatchRow[], state: ReportBatchRunView['state'] = 'complete', id = '20261203T140501Z-abcdef'): ReportBatchRunView {
+const RUN_ID = '20261203T140501Z-abcdef';
+
+function makeRun(rows: ReportBatchRow[], state: ReportBatchRunView['state'] = 'complete', id = RUN_ID, createdAt = '2026-12-03T14:05:01.000Z'): ReportBatchRunView {
   const counts = { total: rows.length, pending: 0, running: 0, complete: 0, partial: 0, failed: 0 };
   for (const row of rows) counts[row.status] += 1;
-  return { version: 1, id, entityId: 'us-uat', createdAt: '2026-12-03T14:05:01.000Z', updatedAt: '2026-12-03T14:05:01.000Z', state, lastHeartbeatAt: '2026-12-03T14:05:01.000Z', rows, counts };
+  return { version: 1, id, entityId: 'us-uat', createdAt, updatedAt: createdAt, state, lastHeartbeatAt: createdAt, rows, counts };
 }
 
 function summary(run: ReportBatchRunView) {
@@ -64,12 +67,26 @@ const RESULT_R2: ReportBatchResult = {
   reportExceptions: { state: 'none' }, reportComments: { state: 'none' }, expenses: [], failedStep: 'header-v3', error: 'Report not found',
 };
 
+/**
+ * The all-reports view is the default. Unless a test set its own rows, mirror
+ * whatever run mock is active so existing single-batch tests keep working.
+ */
+let customAllRows = false;
+
 function renderView(visible = true) {
+  if (!customAllRows) {
+    api.listAllReportRows.mockImplementation(async () => {
+      const run = await api.getReportBatch();
+      return run.rows.map((row: ReportBatchRow) => ({ ...row, runId: run.id, runCreatedAt: run.createdAt }));
+    });
+  }
   return render(<WorkspaceVisible.Provider value={visible}><ReportBatchView /></WorkspaceVisible.Provider>);
 }
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
+  api.listAllReportRows.mockResolvedValue([]);
+  customAllRows = false;
   reportBatchViewSessions.clear();
   clearReportBatchResultCache();
 });
@@ -115,7 +132,7 @@ describe('ReportBatchView input', () => {
     Object.defineProperty(file, 'size', { value: 3 * 1024 * 1024 });
 
     await user.upload(screen.getByLabelText('Report ID file'), file);
-    expect(await screen.findByRole('alert')).toHaveTextContent('big.txt is larger than 2 MB.');
+    expect((await screen.findAllByRole('alert')).some((node) => node.textContent?.includes('big.txt is larger than 2 MB.'))).toBe(true);
   });
 
   it('blocks Start over the cap', async () => {
@@ -137,8 +154,9 @@ describe('ReportBatchView runs', () => {
     const running = makeRun([{ reportId: 'R1', status: 'running' }, { reportId: 'R2', status: 'pending' }], 'running');
     const done = makeRun([ROWS[0], { ...ROWS[0], reportId: 'R2' }], 'complete');
     api.startReportBatch.mockResolvedValue(running);
-    // The first read (selecting the started run) still sees it running; the poll sees it done.
-    api.getReportBatch.mockResolvedValueOnce(running).mockResolvedValue(done);
+    // Reads before the poll see it running; the poll sees it done.
+    let polled = false;
+    api.getReportBatch.mockImplementation(async () => (polled ? done : running));
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderView();
 
@@ -148,11 +166,31 @@ describe('ReportBatchView runs', () => {
     expect(await screen.findByText('0 of 2 reports · 0 failed · 0 partial')).toBeInTheDocument();
 
     api.listReportBatches.mockResolvedValue([summary(done)]);
+    polled = true;
     await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_BATCH_POLL_MS); });
     expect(await screen.findByText(/2 of 2 reports retrieved/)).toBeInTheDocument();
     const polls = api.getReportBatch.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_BATCH_POLL_MS * 3); });
     expect(api.getReportBatch.mock.calls.length).toBe(polls);
+  });
+
+  it('shows the run elapsed time in the progress bar and after it completes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-12-03T14:06:46.000Z')); // 105s after createdAt
+    const running = makeRun([{ reportId: 'R1', status: 'running' }], 'running');
+    api.listReportBatches.mockResolvedValue([summary(running)]);
+    api.getReportBatch.mockResolvedValue(running);
+    const { unmount } = renderView();
+    expect(await screen.findByText('1m 45s')).toBeInTheDocument(); // the progress bar's own clock
+    unmount();
+
+    // 2m 05s after its start, an hour later, so reopening shows the real duration.
+    vi.setSystemTime(new Date('2026-12-03T14:07:06.000Z'));
+    const complete = makeRun([ROWS[0]], 'complete');
+    api.listReportBatches.mockResolvedValue([summary(complete)]);
+    api.getReportBatch.mockResolvedValue(complete);
+    renderView();
+    expect(await screen.findByText((_, node) => node?.textContent === '1 of 1 reports retrieved · 1 complete · 0 partial · 0 failed · 2m 05s elapsed')).toBeInTheDocument();
   });
 
   it('does not poll while the workspace is hidden', async () => {
@@ -161,9 +199,11 @@ describe('ReportBatchView runs', () => {
     api.listReportBatches.mockResolvedValue([summary(running)]);
     api.getReportBatch.mockResolvedValue(running);
     renderView(false);
-    await waitFor(() => expect(api.getReportBatch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.getReportBatch).toHaveBeenCalled());
+    const initial = api.getReportBatch.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(REPORT_BATCH_POLL_MS * 3); });
-    expect(api.getReportBatch).toHaveBeenCalledTimes(1);
+    // Hidden means no polling — only the one-off loads, none repeating.
+    expect(api.getReportBatch.mock.calls.length).toBe(initial);
   });
 
   it('selects the active run when another batch is already running', async () => {
@@ -191,7 +231,7 @@ describe('ReportBatchView runs', () => {
     await user.click(await screen.findByRole('button', { name: 'Retry failed' }));
     expect(api.resumeReportBatch).toHaveBeenCalledWith(complete.id);
     expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Delete run' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Delete run/ })).not.toBeInTheDocument();
   });
 
   it('labels an interrupted run Resume', async () => {
@@ -226,20 +266,119 @@ describe('ReportBatchView runs', () => {
     expect(await screen.findByRole('button', { name: 'Delete all reports' })).toBeDisabled();
   });
 
-  it('deletes a run after confirmation and selects the next one', async () => {
-    const newer = makeRun(ROWS, 'complete', '20261203T140501Z-bbbbbb');
-    const older = makeRun([ROWS[0]], 'complete', '20261202T140501Z-aaaaaa');
-    api.listReportBatches.mockResolvedValueOnce([summary(newer), summary(older)]).mockResolvedValue([summary(older)]);
-    api.getReportBatch.mockImplementation(async (id: string) => (id === newer.id ? newer : older));
-    api.deleteReportBatch.mockResolvedValue(undefined);
+  it('no longer offers Delete run', async () => {
+    const run = makeRun(ROWS, 'complete');
+    api.listReportBatches.mockResolvedValue([summary(run)]);
+    api.getReportBatch.mockResolvedValue(run);
+    renderView();
+    await screen.findByRole('table', { name: 'Batch reports' });
+    expect(screen.queryByRole('button', { name: /Delete run/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete all reports' })).toBeInTheDocument();
+  });
+
+  it('checks reports and deletes only the selected ones', async () => {
+    const run = makeRun(ROWS, 'complete');
+    api.listReportBatches.mockResolvedValue([summary(run)]);
+    api.getReportBatch.mockResolvedValue(run);
+    api.deleteSelectedReportResults.mockResolvedValue(['R1', 'R3']);
     const user = userEvent.setup();
     renderView();
 
-    await user.click(await screen.findByRole('button', { name: 'Delete run' }));
-    const dialog = screen.getByRole('dialog', { name: 'Delete this batch run?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Delete run' }));
-    expect(api.deleteReportBatch).toHaveBeenCalledWith(newer.id);
-    await waitFor(() => expect(api.getReportBatch).toHaveBeenLastCalledWith(older.id));
+    await screen.findByRole('table', { name: 'Batch reports' });
+    expect(screen.queryByRole('button', { name: /^Delete selected/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Select R1 for deletion' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select R3 for deletion' }));
+
+    const trigger = screen.getByRole('button', { name: 'Delete selected (2)' });
+    await user.click(trigger);
+    const dialog = screen.getByRole('dialog', { name: 'Delete the selected reports?' });
+    expect(within(dialog).getByText('R1, R3')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Delete 2 reports' }));
+
+    expect(api.deleteSelectedReportResults).toHaveBeenCalledWith(['R1', 'R3']);
+    expect(await screen.findByText('2 exported reports deleted. Resume a batch to retrieve them again.')).toBeInTheDocument();
+    // The checkboxes clear after the delete.
+    expect(screen.queryByRole('button', { name: /^Delete selected/ })).not.toBeInTheDocument();
+  });
+
+  it('selects every report in view with the header checkbox', async () => {
+    const run = makeRun(ROWS, 'complete');
+    api.listReportBatches.mockResolvedValue([summary(run)]);
+    api.getReportBatch.mockResolvedValue(run);
+    const user = userEvent.setup();
+    renderView();
+
+    await screen.findByRole('table', { name: 'Batch reports' });
+    await user.click(screen.getByRole('checkbox', { name: 'Select all reports in view' }));
+    expect(screen.getByRole('button', { name: 'Delete selected (3)' })).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Select all reports in view' }));
+    expect(screen.queryByRole('button', { name: /^Delete selected/ })).not.toBeInTheDocument();
+  });
+
+  it('disables Delete selected while a batch is running', async () => {
+    const running = makeRun([{ reportId: 'R1', status: 'running' }, { ...ROWS[0], reportId: 'R9' }], 'running');
+    api.listReportBatches.mockResolvedValue([summary(running)]);
+    api.getReportBatch.mockResolvedValue(running);
+    const user = userEvent.setup();
+    renderView();
+    await screen.findByRole('table', { name: 'Batch reports' });
+    await user.click(screen.getByRole('checkbox', { name: 'Select R1 for deletion' }));
+    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeDisabled();
+  });
+});
+
+describe('ReportBatchView all reports', () => {
+  it('opens on every exported report, not just the newest batch', async () => {
+    const newer = makeRun([{ reportId: 'N1', status: 'complete', retrievedAt: '2026-12-05T00:00:00.000Z' }], 'complete', '20261205T000000Z-bbbbbb', '2026-12-05T00:00:00.000Z');
+    const older = makeRun([{ reportId: 'O1', status: 'complete', retrievedAt: '2026-12-01T00:00:00.000Z' }], 'complete', '20261201T000000Z-aaaaaa', '2026-12-01T00:00:00.000Z');
+    api.listReportBatches.mockResolvedValue([summary(newer), summary(older)]);
+    api.getReportBatch.mockImplementation(async (id: string) => (id === newer.id ? newer : older));
+    customAllRows = true;
+    api.listAllReportRows.mockResolvedValue([
+      { ...newer.rows[0], runId: newer.id, runCreatedAt: newer.createdAt },
+      { ...older.rows[0], runId: older.id, runCreatedAt: older.createdAt },
+    ]);
+    renderView();
+
+    const table = await screen.findByRole('table', { name: 'Batch reports' });
+    expect(within(table).getByText('N1')).toBeInTheDocument();
+    expect(within(table).getByText('O1')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Batch run' })).toHaveValue('__all__');
+    expect(within(screen.getByRole('combobox', { name: 'Batch run' })).getByText('All reports · 2')).toBeInTheDocument();
+  });
+
+  it('switches to one batch and back to all reports', async () => {
+    const run = makeRun(ROWS, 'complete');
+    api.listReportBatches.mockResolvedValue([summary(run)]);
+    customAllRows = true;
+    api.getReportBatch.mockResolvedValue(run);
+    api.listAllReportRows.mockResolvedValue([{ ...ROWS[0], runId: run.id, runCreatedAt: run.createdAt }]);
+    const user = userEvent.setup();
+    renderView();
+
+    await screen.findByRole('table', { name: 'Batch reports' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Batch run' }), run.id);
+    expect(within(screen.getByRole('table', { name: 'Batch reports' })).getByText('R3')).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Batch run' }), '__all__');
+    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Batch reports' })).queryByText('R3')).not.toBeInTheDocument());
+  });
+
+  it('keeps the all-reports view after starting a new batch', async () => {
+    const existing = makeRun([{ reportId: 'OLD', status: 'complete' }], 'complete', '20261201T000000Z-aaaaaa');
+    const started = makeRun([{ reportId: 'NEW', status: 'running' }], 'running', '20261207T000000Z-cccccc', '2026-12-07T00:00:00.000Z');
+    customAllRows = true;
+    api.listReportBatches.mockResolvedValue([summary(existing)]);
+    api.getReportBatch.mockResolvedValue(existing);
+    api.listAllReportRows.mockResolvedValue([{ ...existing.rows[0], runId: existing.id, runCreatedAt: existing.createdAt }]);
+    api.startReportBatch.mockResolvedValue(started);
+    const user = userEvent.setup();
+    renderView();
+
+    await user.click(await screen.findByRole('button', { name: 'New batch' }));
+    await user.type(await screen.findByLabelText('Report IDs'), 'NEW');
+    await user.click(screen.getByRole('button', { name: 'Start retrieval' }));
+    expect(screen.getByRole('combobox', { name: 'Batch run' })).toHaveValue('__all__');
+    expect(within(screen.getByRole('table', { name: 'Batch reports' })).getByText('OLD')).toBeInTheDocument();
   });
 });
 

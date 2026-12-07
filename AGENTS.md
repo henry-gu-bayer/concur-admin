@@ -92,7 +92,8 @@ select the entity (default: first configured). Endpoints:
   layout in `server/saeLayout.ts`). V2 extracts are auto-detected and checked on columns 1–256.
   Findings echo values, so card/bank/contact columns are masked; never return raw rows.
 - `/api/local/report-batch/…` — Report Batch retrieval (`server/concurReportBatch.ts`).
-  `POST start` (`{ reportIds }`, max 500) launches a background run, one per entity; `GET runs`,
+  `POST start` (`{ reportIds }`, max 500) launches a background run, one per entity; `GET reports`
+  returns every exported report across all runs (one row per Report ID, newest run wins); `GET runs`,
   `GET runs/{runId}`, `GET runs/{runId}/reports/{reportId}` read persisted runs; `POST
   runs/{runId}/cancel|resume|delete`. Per report: Report v2 owner resolve → Reports v3 header →
   Identity UUID → Reports v4 header + report exceptions/comments → Expenses v4 → per-expense
@@ -100,7 +101,9 @@ select the entity (default: first configured). Endpoints:
   `<expenseId><extension>`, never inside the JSON). Each report is persisted once as its own folder,
   `data/<entityId>/reports/<reportFolder>/result.json` (retrieving the ID again overwrites it);
   batch state is `reports/batches/<runId>/run.json`. `POST reports/delete-all` removes every
-  exported report folder. The client polls instead of streaming.
+  exported report folder; `POST reports/delete` (`{ reportIds }`) removes just those folders and
+  marks their rows not retrieved in every run. Deleting a batch run is not offered, and the UI
+  offers no way to remove runs themselves. The client polls instead of streaming.
 
 Key modules:
 

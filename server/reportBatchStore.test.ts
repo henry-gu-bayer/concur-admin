@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  createRun, deleteAllResults, deleteResult, deleteRun, InvalidRunIdError, isValidRunId, listRuns, newRunId, readResult,
+  createRun, deleteAllResults, deleteResult, deleteResults, deleteRun, listAllReportRows, markResultsMissing, InvalidRunIdError, isValidRunId, listRuns, newRunId, readResult,
   readRun, REPORT_BATCH_STALL_MS, reportFilePath, reportFolderName, viewRun, writeReceipt, writeResult, writeRun, type ReportBatchResult,
 } from './reportBatchStore';
 
@@ -173,5 +173,53 @@ describe('receipts', () => {
     expect(existsSync(reportFilePath('us-uat', 'r1', 'r1.pdf'))).toBe(false);
     expect(existsSync(reportFilePath('us-uat', 'r1', 'stale.pdf'))).toBe(false);
     expect(existsSync(reportFilePath('us-uat', 'r1', 'result.json'))).toBe(true);
+  });
+});
+
+describe('delete selected results', () => {
+  it('removes only the requested folders, including hashed names', () => {
+    writeResult('us-uat', result('r1'));
+    writeResult('us-uat', result('r2'));
+    writeResult('us-uat', result('gWk$1/x'));
+    expect(deleteResults('us-uat', ['r1', 'gWk$1/x', 'missing'])).toEqual(['r1', 'gWk$1/x']);
+    expect(readResult('us-uat', 'r1')).toBeNull();
+    expect(readResult('us-uat', 'gWk$1/x')).toBeNull();
+    expect(readResult('us-uat', 'r2')).not.toBeNull();
+  });
+
+  it('marks deleted rows as not retrieved and keeps the run', () => {
+    const run = createRun('us-uat', ['r1', 'r2']);
+    run.rows = [{ reportId: 'r1', status: 'complete' }, { reportId: 'r2', status: 'complete' }];
+    writeRun(run);
+    expect(markResultsMissing(run, ['r1'])).toBe(true);
+    expect(readRun('us-uat', run.id)?.rows).toEqual([{ reportId: 'r1', status: 'pending' }, { reportId: 'r2', status: 'complete' }]);
+    expect(markResultsMissing(run, ['unknown'])).toBe(false);
+  });
+});
+
+describe('all reports', () => {
+  it('merges runs into one row per report, newest run winning', () => {
+    const older = createRun('us-uat', ['r1', 'r2'], new Date('2026-12-01T00:00:00Z'));
+    older.rows = [{ reportId: 'r1', status: 'failed', retrievedAt: '2026-12-01T01:00:00.000Z' }, { reportId: 'r2', status: 'complete', retrievedAt: '2026-12-01T01:00:00.000Z' }];
+    writeRun(older);
+    const newer = createRun('us-uat', ['r1'], new Date('2026-12-05T00:00:00Z'));
+    newer.rows = [{ reportId: 'r1', status: 'complete', retrievedAt: '2026-12-05T01:00:00.000Z' }];
+    writeRun(newer);
+
+    const rows = listAllReportRows('us-uat', () => false);
+    expect(rows.map((row) => [row.reportId, row.status, row.runId])).toEqual([
+      ['r1', 'complete', newer.id],
+      ['r2', 'complete', older.id],
+    ]);
+  });
+
+  it('includes exported folders that no listed run mentions', () => {
+    writeResult('us-uat', result('orphan'));
+    const rows = listAllReportRows('us-uat', () => false);
+    expect(rows).toEqual([expect.objectContaining({ reportId: 'orphan', runId: null, status: 'complete' })]);
+  });
+
+  it('returns an empty list for an entity with nothing exported', () => {
+    expect(listAllReportRows('us-uat', () => false)).toEqual([]);
   });
 });

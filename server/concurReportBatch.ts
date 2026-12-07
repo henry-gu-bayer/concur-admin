@@ -18,7 +18,8 @@ import { reportFilePath } from './reportBatchStore';
 import { createConcurClient } from './reportBatchConcur';
 import { processReport } from './reportBatchPipeline';
 import {
-  deleteAllResults, deleteRun, InvalidRunIdError, isValidRunId, listRuns, readResult, readRun, viewRun, writeReceipt,
+  deleteAllResults, deleteResults, deleteRun, InvalidRunIdError, isValidRunId, listAllReportRows, listRuns, markResultsMissing, readResult,
+  readRun, viewRun, writeReceipt,
   writeResult, writeRun, createRun,
   type ReportBatchRun, type ReportBatchRunView,
 } from './reportBatchStore';
@@ -196,14 +197,31 @@ export function deleteReportBatch(entityId: string, runId: string): void {
 }
 
 /**
- * Delete every exported report folder for this entity (the "delete all" the
- * UI offers until per-report deletion exists). Refused while a batch is
- * running, since it would rewrite folders as they are removed.
+ * Delete every exported report folder for this entity. Refused while a batch
+ * is running, since it would rewrite folders as they are removed.
  */
 export function deleteAllReportResults(entityId: string): number {
   const active = activeRuns.get(entityKey(entityId));
   if (active) throw new ActiveRunError(viewRun(active.run, true));
   return deleteAllResults(entityId);
+}
+
+/**
+ * Delete the exported folders for the selected Report IDs. Every batch that
+ * holds one of them marks the row as not retrieved, so the table never claims
+ * data that is gone; Resume/Retry failed re-fetches it.
+ */
+export function deleteSelectedReportResults(entityId: string, reportIds: string[]): string[] {
+  const active = activeRuns.get(entityKey(entityId));
+  if (active) throw new ActiveRunError(viewRun(active.run, true));
+  const removed = deleteResults(entityId, reportIds);
+  if (removed.length) {
+    for (const summary of listRuns(entityId, () => false)) {
+      const run = readRun(entityId, summary.id);
+      if (run) markResultsMissing(run, removed);
+    }
+  }
+  return removed;
 }
 
 /** Test hook: resolves once the entity's active run (if any) has drained. */
@@ -262,6 +280,11 @@ export function handleStartReportBatch(req: IncomingMessage, res: ServerResponse
 /** GET /api/local/report-batch/runs */
 export function handleListReportBatches(res: ServerResponse, entityId: string): void {
   try { sendJson(res, 200, { runs: listRuns(entityId, (runId) => isActive(entityId, runId)) }); } catch (error) { sendError(res, error); }
+}
+
+/** GET /api/local/report-batch/reports — every report across every run. */
+export function handleListAllReportRows(res: ServerResponse, entityId: string): void {
+  try { sendJson(res, 200, { rows: listAllReportRows(entityId, (runId) => isActive(entityId, runId)) }); } catch (error) { sendError(res, error); }
 }
 
 /** GET /api/local/report-batch/runs/{runId} */
@@ -325,4 +348,36 @@ export function handleDeleteReportBatch(res: ServerResponse, entityId: string, r
 /** POST /api/local/report-batch/reports/delete-all — remove every exported report folder. */
 export function handleDeleteAllReportResults(res: ServerResponse, entityId: string): void {
   try { sendJson(res, 200, { deleted: deleteAllReportResults(entityId) }); } catch (error) { sendError(res, error); }
+}
+
+/** POST /api/local/report-batch/reports/delete — body { reportIds: string[] }. */
+export function handleDeleteSelectedReportResults(req: IncomingMessage, res: ServerResponse, entityId: string): void {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let rejected = false;
+  req.on('data', (chunk: Buffer) => {
+    if (rejected) return;
+    size += chunk.length;
+    if (size > REPORT_BATCH_BODY_LIMIT) {
+      rejected = true;
+      sendJson(res, 413, { error: `Request body exceeds ${REPORT_BATCH_BODY_LIMIT} bytes` });
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (rejected) return;
+    let body: unknown;
+    try { body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}'); } catch {
+      return sendJson(res, 400, { error: 'Request body is not valid JSON' });
+    }
+    const list = body && typeof body === 'object' ? (body as { reportIds?: unknown }).reportIds : undefined;
+    if (!Array.isArray(list) || list.some((id) => typeof id !== 'string' || !isValidReportId(id.trim()))) {
+      return sendJson(res, 400, { error: 'Body must be { "reportIds": string[] } with valid report IDs' });
+    }
+    const ids = [...new Set(list.map((id) => (id as string).trim()).filter(Boolean))];
+    if (ids.length === 0) return sendJson(res, 400, { error: 'At least one report ID is required' });
+    try { sendJson(res, 200, { deleted: deleteSelectedReportResults(entityId, ids), requested: ids.length }); } catch (error) { sendError(res, error); }
+  });
 }

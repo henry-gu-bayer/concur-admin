@@ -312,8 +312,91 @@ export function deleteResult(entityId: string, reportId: string): void {
   rmSync(reportDirectory(entityId, reportId), { recursive: true, force: true });
 }
 
+/**
+ * Every exported report for this entity, read from the report folders. The
+ * folder name is not the ID for unsafe IDs, so result.json is the authority.
+ * Used for reports exported before the batch that produced them was removed
+ * from the run list, and for confirming what is on disk.
+ */
+function scanExportedReportIds(entityId: string): string[] {
+  const root = reportsDirectory(entityId);
+  if (!existsSync(root)) return [];
+  const ids: string[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === 'batches') continue;
+    try {
+      const result = readJsonSnapshot<ReportBatchResult>(join(root, entry.name, 'result.json'));
+      if (result?.reportId) ids.push(result.reportId);
+    } catch { /* a corrupt folder is skipped, not fatal for the whole list */ }
+  }
+  return ids;
+}
+
+/** One row of the "all reports" view, with the batch it came from. */
+export interface ReportBatchAllRow extends ReportBatchRow {
+  /** `null` for a report exported by a run that is no longer listed. */
+  runId: string | null;
+  runCreatedAt: string | null;
+}
+
+/**
+ * Every report across every run, one row per Report ID (the newest run wins,
+ * since that run's retrieval is what the folder holds), plus exported folders
+ * that no current run mentions. Newest retrieval first.
+ */
+export function listAllReportRows(entityId: string, isActive: (runId: string) => boolean): ReportBatchAllRow[] {
+  const rows = new Map<string, ReportBatchAllRow>();
+  // listRuns is newest first; the first run to mention an ID is the newest.
+  for (const summary of listRuns(entityId, isActive)) {
+    const run = readRun(entityId, summary.id);
+    if (!run) continue;
+    for (const row of run.rows) {
+      if (rows.has(row.reportId)) continue;
+      rows.set(row.reportId, { ...row, runId: run.id, runCreatedAt: run.createdAt });
+    }
+  }
+  for (const reportId of scanExportedReportIds(entityId)) {
+    if (rows.has(reportId)) continue;
+    rows.set(reportId, { reportId, status: 'complete', runId: null, runCreatedAt: null });
+  }
+  return [...rows.values()].sort((left, right) => (right.retrievedAt ?? '').localeCompare(left.retrievedAt ?? '') || left.reportId.localeCompare(right.reportId));
+}
+
+/**
+ * Remove the exported folders for the given Report IDs and return the ones
+ * actually removed. The folder name is unknown for unsafe IDs, so each folder's
+ * result.json is the authority on which ID it holds.
+ */
+export function deleteResults(entityId: string, reportIds: string[]): string[] {
+  const root = reportsDirectory(entityId);
+  if (!existsSync(root)) return [];
+  const wanted = new Map<string, boolean>(reportIds.map((id) => [id, false]));
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === 'batches') continue;
+    const result = readJsonSnapshot<ReportBatchResult>(join(root, entry.name, 'result.json'));
+    const id = result?.reportId;
+    if (!id || !wanted.has(id) || wanted.get(id)) continue;
+    rmSync(join(root, entry.name), { recursive: true, force: true });
+    wanted.set(id, true);
+  }
+  return [...wanted].filter(([, removed]) => removed).map(([id]) => id);
+}
+
 export function deleteRun(entityId: string, runId: string): void {
   rmSync(runDirectory(entityId, runId), { recursive: true, force: true });
+}
+
+/** Mark rows whose report folder was just removed as not retrieved. Returns whether anything changed. */
+export function markResultsMissing(run: ReportBatchRun, reportIds: string[]): boolean {
+  const removed = new Set(reportIds);
+  let changed = false;
+  run.rows = run.rows.map((row) => {
+    if (!removed.has(row.reportId) || (row.status !== 'complete' && row.status !== 'partial' && row.status !== 'failed')) return row;
+    changed = true;
+    return { reportId: row.reportId, status: 'pending' };
+  });
+  if (changed) writeRun(run);
+  return changed;
 }
 
 /**

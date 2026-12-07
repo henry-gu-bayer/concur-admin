@@ -59,6 +59,7 @@ export function localRoutePolicy(rawUrl: string): RoutePolicy | null {
   if (pathname.startsWith('/api/local/report-batch/')) {
     const isMutation = pathname === '/api/local/report-batch/start'
       || pathname === '/api/local/report-batch/reports/delete-all'
+      || pathname === '/api/local/report-batch/reports/delete'
       || /^\/api\/local\/report-batch\/runs\/[^/]+\/(cancel|resume|delete)$/.test(pathname);
     return isMutation ? { methods: ['POST'], sameOrigin: true } : { methods: ['GET'] };
   }

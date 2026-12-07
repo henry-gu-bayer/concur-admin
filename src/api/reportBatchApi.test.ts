@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  cancelReportBatch, deleteAllReportResults, deleteReportBatch, getReportBatch, getReportBatchResult, listReportBatches, ReportBatchActiveError,
+  cancelReportBatch, deleteAllReportResults, deleteSelectedReportResults, getReportBatch, getReportBatchResult, listAllReportRows, listReportBatches, ReportBatchActiveError,
   resumeReportBatch, startReportBatch,
 } from './reportBatchApi';
 
@@ -56,22 +56,26 @@ describe('reportBatchApi', () => {
       `/api/local/report-batch/runs/${RUN.id}/reports/gWk%241`,
     ]);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'GET', cache: 'no-store' });
+    fetchMock.mockResolvedValueOnce(json(200, { rows: [{ reportId: 'R1', runId: null }] }));
+    await expect(listAllReportRows()).resolves.toEqual([{ reportId: 'R1', runId: null }]);
+    expect(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]).toBe('/api/local/report-batch/reports');
   });
 
-  it('posts cancel, resume, and delete', async () => {
+  it('posts cancel, resume, delete-all, and delete-selected', async () => {
     fetchMock.mockResolvedValueOnce(json(200, { run: RUN }));
     await cancelReportBatch(RUN.id);
     fetchMock.mockResolvedValueOnce(json(202, { run: RUN }));
     await resumeReportBatch(RUN.id);
-    fetchMock.mockResolvedValueOnce(json(200, { deleted: RUN.id }));
-    await deleteReportBatch(RUN.id);
     fetchMock.mockResolvedValueOnce(json(200, { deleted: 12 }));
     await expect(deleteAllReportResults()).resolves.toBe(12);
+    fetchMock.mockResolvedValueOnce(json(200, { deleted: ['R1'], requested: 2 }));
+    await expect(deleteSelectedReportResults(['R1', 'R2'])).resolves.toEqual(['R1']);
+    expect(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][1].body).toBe(JSON.stringify({ reportIds: ['R1', 'R2'] }));
     expect(fetchMock.mock.calls.map((call) => [call[0], call[1].method])).toEqual([
       [`/api/local/report-batch/runs/${RUN.id}/cancel`, 'POST'],
       [`/api/local/report-batch/runs/${RUN.id}/resume`, 'POST'],
-      [`/api/local/report-batch/runs/${RUN.id}/delete`, 'POST'],
       ['/api/local/report-batch/reports/delete-all', 'POST'],
+      ['/api/local/report-batch/reports/delete', 'POST'],
     ]);
   });
 });

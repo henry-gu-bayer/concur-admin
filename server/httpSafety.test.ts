@@ -18,6 +18,7 @@ describe('local endpoint request safety', () => {
       expect(localRoutePolicy(`${run}/${action}`)).toEqual({ methods: ['POST'], sameOrigin: true });
     }
     expect(localRoutePolicy('/api/local/report-batch/reports/delete-all')).toEqual({ methods: ['POST'], sameOrigin: true });
+    expect(localRoutePolicy('/api/local/report-batch/reports/delete')).toEqual({ methods: ['POST'], sameOrigin: true });
     expect(localRoutePolicy('/api/local/report-batch/runs')).toEqual({ methods: ['GET'] });
     expect(localRoutePolicy(run)).toEqual({ methods: ['GET'] });
     // A Report ID that happens to look like a mutation suffix stays a GET.

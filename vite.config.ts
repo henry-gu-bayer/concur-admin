@@ -73,6 +73,8 @@ import {
   handleCancelReportBatch,
   handleDeleteAllReportResults,
   handleDeleteReportBatch,
+  handleDeleteSelectedReportResults,
+  handleListAllReportRows,
   handleGetReportBatch,
   handleGetReportBatchFile,
   handleGetReportBatchResult,
@@ -344,8 +346,12 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
           handleGetActiveUsers(res, entityId);
         } else if (url.split('?')[0] === '/api/local/report-batch/start') {
           handleStartReportBatch(req, res, entityId);
+        } else if (url.split('?')[0] === '/api/local/report-batch/reports') {
+          handleListAllReportRows(res, entityId);
         } else if (url.split('?')[0] === '/api/local/report-batch/reports/delete-all') {
           handleDeleteAllReportResults(res, entityId);
+        } else if (url.split('?')[0] === '/api/local/report-batch/reports/delete') {
+          handleDeleteSelectedReportResults(req, res, entityId);
         } else if (url.split('?')[0] === '/api/local/report-batch/runs') {
           handleListReportBatches(res, entityId);
         } else if (reportBatchFileMatch) {
