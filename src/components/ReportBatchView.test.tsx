@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReportBatchResult, ReportBatchRow, ReportBatchRunView } from '../types';
+import type { ReceiptExtractionStatus, ReportBatchResult, ReportBatchRow, ReportBatchRunView } from '../types';
 import { WorkspaceVisible } from '../state/workspaceVisibility';
 
 const api = vi.hoisted(() => ({
@@ -20,6 +20,17 @@ vi.mock('../api/reportBatchApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/reportBatchApi')>()),
   ...api,
 }));
+
+const aiApi = vi.hoisted(() => ({
+  getAiStatus: vi.fn(async () => ({ configured: true, defaultModel: 'text', imageModel: 'vision' })),
+  getReceiptExtraction: vi.fn(async (reportId: string): Promise<ReceiptExtractionStatus> => ({ reportId, running: false, expenseIds: [], items: {}, updatedAt: null })),
+  startReceiptExtraction: vi.fn(),
+  cancelReceiptExtraction: vi.fn(),
+  receiptPageUrl: (reportId: string, expenseId: string, page: number) => `/api/local/ai/receipt-pages/${reportId}/${expenseId}/${page}`,
+  RECEIPT_EXTRACT_POLL_MS: 3_000,
+}));
+
+vi.mock('../api/aiApi', () => aiApi);
 
 import { ReportBatchActiveError } from '../api/reportBatchApi';
 import { ReportBatchView, REPORT_BATCH_POLL_MS } from './ReportBatchView';
@@ -85,6 +96,9 @@ function renderView(visible = true) {
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
+  for (const fn of Object.values(aiApi)) if (typeof fn === 'function' && 'mockReset' in fn) (fn as ReturnType<typeof vi.fn>).mockReset();
+  aiApi.getAiStatus.mockResolvedValue({ configured: true, defaultModel: 'text', imageModel: 'vision' });
+  aiApi.getReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: false, expenseIds: [], items: {}, updatedAt: null });
   api.listAllReportRows.mockResolvedValue([]);
   customAllRows = false;
   reportBatchViewSessions.clear();
@@ -410,36 +424,111 @@ describe('ReportBatchView results', () => {
     expect(within(screen.getByRole('table', { name: 'Batch reports' })).getAllByRole('row')).toHaveLength(4);
   });
 
-  it('shows header, v4 supplement, report and expense sections for a selected report', async () => {
+  it('shows one header block with the v4 additions, report exceptions, and comments', async () => {
     const user = await renderComplete();
     await user.click(screen.getByText('Berlin trip'));
     const detail = screen.getByRole('region', { name: 'Report batch detail' });
 
-    expect(await within(detail).findByRole('button', { name: 'Collapse Report header (Reports v3)' })).toBeInTheDocument();
+    // One section now: v3 header fields, v4 additions, exceptions, and comments.
+    expect(await within(detail).findByRole('button', { name: 'Collapse Report header' })).toBeInTheDocument();
+    expect(within(detail).queryByRole('button', { name: /Reports v4 supplement/ })).not.toBeInTheDocument();
+    expect(within(detail).queryByRole('button', { name: /Report exceptions (v4)/ })).not.toBeInTheDocument();
     expect(within(detail).getAllByText('alice@x.com').length).toBeGreaterThan(0);
-    await user.click(within(detail).getByRole('button', { name: 'Expand Reports v4 supplement' }));
     expect(within(detail).getByText('RN-1')).toBeInTheDocument();
-    await user.click(within(detail).getByRole('button', { name: 'Expand Report exceptions (v4)' }));
     expect(within(detail).getByText('Report level warning')).toBeInTheDocument();
-    await user.click(within(detail).getByRole('button', { name: 'Expand Report comments (v4)' }));
     expect(within(detail).getByText('Header note')).toBeInTheDocument();
+  });
 
-    await user.click(within(detail).getByRole('button', { name: 'Expand expense 1: Hotel' }));
+  it('puts the receipt and its AI result inside the entry section', async () => {
+    const user = await renderComplete();
+    await user.click(screen.getByText('Berlin trip'));
+    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+
+    await user.click(await within(detail).findByRole('row', { name: /Hotel/ }));
     expect(within(detail).getByText('Ann Lee')).toBeInTheDocument();
     expect(within(detail).getByText('Missing receipt')).toBeInTheDocument();
-    expect(within(detail).getByText('Not available (HTTP 400) — see API Logs for the Concur response.')).toBeInTheDocument();
-    expect(within(detail).getByText(/Expense 1 comments/)).toBeInTheDocument();
     expect(within(detail).getByText('Customer visit')).toBeInTheDocument();
-    expect(within(detail).getByRole('link', { name: /E1.pdf/ })).toHaveAttribute('href', '/api/local/report-batch/reports/E1/files/E1.pdf');
+    // The receipt and the AI action live with the entry, not in a report-level panel.
+    expect(within(detail).getByRole('button', { name: /Receipt & AI extraction/ })).toBeInTheDocument();
+    expect(within(detail).getByRole('link', { name: 'Receipt PDF' })).toHaveAttribute('href', '/api/local/report-batch/reports/R1/files/E1.pdf');
+  });
+
+  it('shows expenses as a selectable list with a detail pane', async () => {
+    const user = await renderComplete();
+    await user.click(screen.getByText('Berlin trip'));
+    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+
+    // List + detail, like the Expense Reports entry view.
+    const list = await within(detail).findByRole('table', { name: 'Expenses' });
+    expect(within(list).getAllByRole('row')).toHaveLength(2); // header + one expense
+    expect(within(detail).getByText(/Choose an expense to inspect its fields/)).toBeInTheDocument();
+
+    await user.click(within(list).getByRole('row', { name: /Hotel/ }));
+    const pane = within(detail).getByRole('region', { name: 'Expense detail' });
+    expect(within(pane).getByText('1. Hotel')).toBeInTheDocument();
+    expect(within(pane).getByRole('link', { name: 'Receipt PDF' })).toBeInTheDocument();
+  });
+
+  it('shows the report amount and statuses in the header', async () => {
+    const user = await renderComplete();
+    await user.click(screen.getByText('Berlin trip'));
+    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    const header = within(detail).getAllByRole('banner')[0];
+    expect(within(header).getByText('120.00 EUR')).toBeInTheDocument();
+    expect(within(header).getByText('Approved')).toBeInTheDocument();
+  });
+
+  it('offers Extract all receipts once in the Expenses header', async () => {
+    const user = await renderComplete();
+    await user.click(screen.getByText('Berlin trip'));
+    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    expect(await within(detail).findByRole('button', { name: 'Extract all receipts with AI' })).toBeInTheDocument();
+    expect(within(detail).getAllByRole('button', { name: 'Extract all receipts with AI' })).toHaveLength(1);
+  });
+
+  it('extracts a single entry from its own section', async () => {
+    aiApi.startReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: true, expenseIds: ['E1'], items: {}, updatedAt: null });
+    const user = await renderComplete();
+    await user.click(screen.getByText('Berlin trip'));
+    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    await user.click(await within(detail).findByRole('row', { name: /Hotel/ }));
+    await user.click(within(detail).getByRole('button', { name: 'Extract with AI' }));
+    expect(aiApi.startReceiptExtraction).toHaveBeenCalledWith('R1', ['E1']);
+  });
+
+  it('extracts every receipt from the Expenses header', async () => {
+    aiApi.startReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: true, expenseIds: ['E1'], items: {}, updatedAt: null });
+    const user = await renderComplete();
+    await user.click(screen.getByText('Berlin trip'));
+    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    await user.click(await within(detail).findByRole('button', { name: 'Extract all receipts with AI' }));
+    expect(aiApi.startReceiptExtraction).toHaveBeenCalledWith('R1');
+    expect(await within(detail).findByText(/0 of 1 processed/)).toBeInTheDocument();
+  });
+
+  it('fills an entry in as the running job reports it', async () => {
+    const completed = {
+      expenseId: 'E1', state: 'ok' as const, pages: [1], totalPages: 1, source: 'images' as const, model: 'vision', elapsedMs: 1000,
+      fields: { documentType: 'VAT invoice', supplier: 'Shop', transactionAmount: '120.00', currency: 'EUR', matchesExpense: 'yes' as const },
+    };
+    aiApi.getReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: false, expenseIds: ['E1'], items: { E1: completed }, updatedAt: 'now' });
+    const user = await renderComplete();
+    await user.click(screen.getByText('Berlin trip'));
+    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    await user.click(await within(detail).findByRole('row', { name: /Hotel/ }));
+    expect(await within(detail).findByText('Shop')).toBeInTheDocument();
+    expect(within(detail).getByText('Matches entry')).toBeInTheDocument();
+    // Shown on the entry and again in the extracted receipt, so compare across both.
+    expect(within(detail).getAllByText('120.00 EUR').length).toBeGreaterThan(0);
   });
 
   it('reads a stored result once and reuses it on re-select', async () => {
     const user = await renderComplete();
     await user.click(screen.getByText('Berlin trip'));
-    await screen.findByRole('button', { name: 'Collapse Report header (Reports v3)' });
+    await screen.findByRole('button', { name: 'Collapse Report header' });
     await user.click(screen.getByText('Paris'));
     await user.click(screen.getByText('Berlin trip'));
-    await screen.findByRole('button', { name: 'Collapse Report header (Reports v3)' });
+    await screen.findByRole('button', { name: 'Collapse Report header' });
     expect(api.getReportBatchResult.mock.calls.filter((call) => call[1] === 'R1')).toHaveLength(1);
   });
 
@@ -467,7 +556,7 @@ describe('ReportBatchView results', () => {
     await user.click(await screen.findByText('Berlin trip'));
     const detail = screen.getByRole('region', { name: 'Report batch detail' });
     expect(await within(detail).findByText(/Reports v4 header, Report comments, Expense 1 attendees/)).toBeInTheDocument();
-    await user.click(within(detail).getByRole('button', { name: 'Expand expense 1: Hotel' }));
+    await user.click(within(detail).getByRole('row', { name: /Hotel/ }));
     expect(within(detail).queryByText(/Accept-Language/)).not.toBeInTheDocument();
     expect(within(detail).queryByText(/boom|HTTP 400 — raw/)).not.toBeInTheDocument();
   });

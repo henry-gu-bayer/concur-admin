@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { getReportBatchResult } from '../api/reportBatchApi';
 import type {
+  AiStatus,
   ExpenseAttendeeV4,
   ExpenseReport,
   ExpenseReportV4,
@@ -9,6 +10,8 @@ import type {
   ReportBatchResult,
   ReportBatchRow,
   ReportBatchSection,
+  ReceiptExtractionItem,
+  ReceiptExtractionStatus,
   ReportCommentV4,
   ReportExceptionV4,
   ReportV4Money,
@@ -20,6 +23,10 @@ import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { ErrorPanel, LoadingRows } from './ui/AsyncState';
 import { Modal } from './ui/Modal';
+import { ReceiptAiSection } from './ReceiptAiSection';
+import { EXPENSE_COLUMNS, ExpenseRow } from './ExpenseList';
+import { ResizableDetailLayout } from './ui/Resizable';
+import { getAiStatus, getReceiptExtraction, RECEIPT_EXTRACT_POLL_MS, startReceiptExtraction } from '../api/aiApi';
 
 /** Results are immutable per retrieval, so a small in-memory LRU avoids refetching on re-select. */
 const RESULT_CACHE_LIMIT = 20;
@@ -204,77 +211,197 @@ function AttendeesList({ attendees, noShow }: { attendees: ExpenseAttendeeV4[]; 
   );
 }
 
-function ExpenseCard({ item, index }: { item: ReportBatchExpenseResult; index: number }) {
+function ExpenseDetail({
+  item,
+  index,
+  reportId,
+  extraction,
+  aiStatus,
+  extracting,
+  onStarted,
+}: {
+  item: ReportBatchExpenseResult;
+  index: number;
+  reportId: string;
+  extraction: ReceiptExtractionItem | undefined;
+  aiStatus: AiStatus | null;
+  extracting: boolean;
+  onStarted: (status: ReceiptExtractionStatus) => void;
+}) {
   const expense = item.expense;
-  const [open, setOpen] = useState(false);
   const type = expense.expenseType?.name ?? expense.expenseTypeName ?? 'Expense';
   const vendor = expense.vendor?.name ?? expense.vendor?.description ?? expense.vendorDescription ?? undefined;
-  const payment = expense.paymentType?.name ?? expense.paymentTypeName ?? undefined;
-  const sections = open ? expenseV4AllSections(expense) : [];
+  const sections = expenseV4AllSections(expense);
   const attendeeCount = item.attendees.state === 'ok' ? item.attendees.data.attendees.length : null;
   return (
-    <li className="rounded-md border bg-card">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        aria-label={`${open ? 'Collapse' : 'Expand'} expense ${index + 1}: ${type}`}
-        className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-xs hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    <div className="space-y-2">
+      <header className="border-b pb-2">
+        <h3 className="text-sm font-semibold">{index + 1}. {type}</h3>
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+          <span>{fmtDate(expense.transactionDate) ?? '—'}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-medium tabular-nums text-foreground">{fmtMoney(expense.transactionAmount) ?? '—'}</span>
+          {vendor && <><span aria-hidden="true">·</span><span>{vendor}</span></>}
+        </div>
+      </header>
+      {sections.map((section, sectionIndex) => (
+        <DetailSection key={section.title} title={section.title} badge={String(section.fields.length)} defaultOpen={sectionIndex === 0}>
+          <dl className="grid gap-1.5">{section.fields.map((field) => <Field key={field.label} {...field} />)}</dl>
+        </DetailSection>
+      ))}
+      <DetailSection title="Attendees" badge={attendeeCount === null ? (item.attendees.state === 'none' ? 'None' : 'N/A') : String(attendeeCount)} defaultOpen>
+        <SectionBody section={item.attendees} empty={attendeeCount === 0}>
+          {(data) => <AttendeesList attendees={data.attendees} noShow={data.noShowAttendeeCount} />}
+        </SectionBody>
+      </DetailSection>
+      <DetailSection title="Exceptions" badge={sectionBadge(item.exceptions)} defaultOpen>
+        <SectionBody section={item.exceptions} empty={item.exceptions.state === 'ok' && item.exceptions.data.length === 0}>
+          {(data) => <ExceptionsList items={data} />}
+        </SectionBody>
+      </DetailSection>
+      <DetailSection title="Comments" badge={sectionBadge(item.comments)} defaultOpen>
+        <SectionBody section={item.comments} empty={item.comments.state === 'ok' && item.comments.data.length === 0}>
+          {(data) => <CommentsList items={data} />}
+        </SectionBody>
+      </DetailSection>
+      <DetailSection
+        title="Receipt & AI extraction"
+        badge={item.receipt?.state === 'ok' ? (extraction?.state === 'ok' ? 'AI' : 'PDF') : item.receipt?.state === 'none' ? 'None' : 'N/A'}
+        defaultOpen
       >
-        <span className="font-medium">{type}</span>
-        <span className="text-muted-foreground">{fmtDate(expense.transactionDate)}</span>
-        <span className="tabular-nums">{fmtMoney(expense.transactionAmount)}</span>
-        {vendor && <span className="text-muted-foreground">{vendor}</span>}
-        {payment && <span className="text-muted-foreground">{payment}</span>}
-        <span className="ml-auto flex gap-1">
-          {expense.hasBlockingExceptions && <Badge tone="destructive">Blocking</Badge>}
-          {expense.hasExceptions && !expense.hasBlockingExceptions && <Badge tone="warning">Exceptions</Badge>}
-          {expense.isPersonal && <Badge tone="muted">Personal</Badge>}
-        </span>
-      </button>
-      {open && (
-        <div className="space-y-2 border-t px-3 py-2.5">
-          {sections.map((section, sectionIndex) => (
-            <DetailSection key={section.title} title={section.title} badge={String(section.fields.length)} defaultOpen={sectionIndex === 0}>
-              <dl className="grid gap-1.5">{section.fields.map((field) => <Field key={field.label} {...field} />)}</dl>
-            </DetailSection>
-          ))}
-          <DetailSection title="Attendees" badge={attendeeCount === null ? (item.attendees.state === 'none' ? 'None' : 'N/A') : String(attendeeCount)} defaultOpen>
-            <SectionBody section={item.attendees} empty={attendeeCount === 0}>
-              {(data) => <AttendeesList attendees={data.attendees} noShow={data.noShowAttendeeCount} />}
-            </SectionBody>
-          </DetailSection>
-          <DetailSection title="Exceptions" badge={sectionBadge(item.exceptions)} defaultOpen>
-            <SectionBody section={item.exceptions} empty={item.exceptions.state === 'ok' && item.exceptions.data.length === 0}>
-              {(data) => <ExceptionsList items={data} />}
-            </SectionBody>
-          </DetailSection>
-          <DetailSection title="Comments" badge={sectionBadge(item.comments)} defaultOpen>
-            <SectionBody section={item.comments} empty={item.comments.state === 'ok' && item.comments.data.length === 0}>
-              {(data) => <CommentsList items={data} />}
-            </SectionBody>
-          </DetailSection>
-          {item.receipt && (
-            <DetailSection title="Receipt" badge={item.receipt.state === 'ok' ? item.receipt.data.fileName : item.receipt.state === 'none' ? 'None' : 'N/A'} defaultOpen>
-              <SectionBody section={item.receipt} empty={false}>
-                {(data) => (
-                  <a
-                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                    href={`/api/local/report-batch/reports/${encodeURIComponent(item.expense.expenseId ?? '')}/files/${encodeURIComponent(data.fileName)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {data.fileName}
-                    <span className="text-muted-foreground">· {Math.max(1, Math.round(data.bytes / 1024))} KB</span>
-                  </a>
-                )}
-              </SectionBody>
-            </DetailSection>
-          )}
+        {item.receipt?.state === 'ok' && item.expense.expenseId ? (
+          <ReceiptAiSection
+            reportId={reportId}
+            expenseId={item.expense.expenseId}
+            receiptFileName={item.receipt.data.fileName}
+            item={extraction}
+            aiStatus={aiStatus}
+            running={extracting}
+            onStarted={onStarted}
+          />
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {item.receipt?.state === 'none' ? 'No receipt was stored for this entry.' : 'The receipt could not be retrieved.'}
+          </p>
+        )}
+      </DetailSection>
+    </div>
+  );
+}
+
+/**
+ * Expenses as a list + detail split, mirroring the Expense Reports entry view:
+ * a dense table to scan, and the selected expense's full details — including its
+ * receipt and AI extraction — in the pane beside it.
+ */
+function ExpenseWorkspace({
+  result,
+  extraction,
+  aiStatus,
+  extracting,
+  jobRunning,
+  extractError,
+  onExtractAll,
+  onStarted,
+}: {
+  result: ReportBatchResult;
+  extraction: ReceiptExtractionStatus | null;
+  aiStatus: AiStatus | null;
+  extracting: boolean;
+  jobRunning: boolean;
+  extractError: string | null;
+  onExtractAll: () => void;
+  onStarted: (status: ReceiptExtractionStatus) => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const rows = result.expenses;
+  const selectedIndex = rows.findIndex((item) => (item.expense.expenseId ?? '') === selectedId);
+  const selected = selectedIndex >= 0 ? rows[selectedIndex] : null;
+  // Keep the extraction badge meaningful while the list is visible.
+  const extracted = (item: ReportBatchExpenseResult): boolean => {
+    const id = item.expense.expenseId;
+    return Boolean(id && extraction?.items[id]?.state === 'ok');
+  };
+  const processed = extraction
+    ? Object.values(extraction.items).filter((row) => row.state === 'ok' || row.state === 'failed' || row.state === 'skipped').length
+    : 0;
+
+  const list = (
+    <section aria-label="Expense list" className="flex min-h-[320px] min-w-0 flex-col overflow-hidden rounded-lg border bg-card xl:min-h-0">
+      <header className="flex min-h-11 flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
+        <h3 className="text-sm font-semibold">Expenses</h3>
+        <span className="text-xs text-muted-foreground">{rows.length}</span>
+        {jobRunning && extraction && (
+          <span className="text-[11px] text-muted-foreground" role="status">{processed} of {extraction.expenseIds.length} processed…</span>
+        )}
+        {aiStatus?.configured && aiStatus.imageModel && rows.some((item) => item.receipt?.state === 'ok') && (
+          <Button size="sm" variant="outline" className="ml-auto h-7 px-2.5 text-[11px]" loading={extracting} disabled={jobRunning} onClick={onExtractAll}>
+            Extract all receipts with AI
+          </Button>
+        )}
+      </header>
+      {extractError && <div role="alert" className="border-b border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">{extractError}</div>}
+      {rows.length === 0 ? (
+        <p className="flex flex-1 items-center justify-center px-4 py-8 text-center text-sm text-muted-foreground">This report has no expenses.</p>
+      ) : (
+        <div aria-label="Scrollable expense list" className="min-h-0 flex-1 overflow-auto">
+          <table className="table-fixed text-[11px]" style={{ width: EXPENSE_COLUMNS.reduce((sum, column) => sum + column.width, 0) }} aria-label="Expenses">
+            <colgroup>{EXPENSE_COLUMNS.map((column) => <col key={column.key} style={{ width: column.width }} />)}</colgroup>
+            <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
+              <tr className="border-b text-left text-[10px] text-muted-foreground">
+                {EXPENSE_COLUMNS.map((column) => (
+                  <th key={column.key} scope="col" className={`px-2 py-2 font-medium ${column.align === 'right' ? 'text-right' : column.align === 'center' ? 'text-center' : ''}`}>{column.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((item, index) => (
+                <ExpenseRow
+                  key={item.expense.expenseId ?? index}
+                  item={item}
+                  index={index}
+                  receiptExtracted={extracted(item)}
+                  selected={item.expense.expenseId === selectedId}
+                  onSelect={() => setSelectedId(item.expense.expenseId ?? '')}
+                />
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
-    </li>
+    </section>
   );
+
+  const detail = selected && selectedItemExpenseId(selected) ? (
+    <section aria-label="Expense detail" className="flex h-full min-h-[320px] min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
+      <div className="min-h-0 flex-1 overflow-auto px-3 py-2.5">
+        <ExpenseDetail
+          item={selected}
+          index={selectedIndex}
+          reportId={result.reportId}
+          extraction={selectedItemExpenseId(selected) ? extraction?.items[selectedItemExpenseId(selected)!] : undefined}
+          aiStatus={aiStatus}
+          extracting={jobRunning}
+          onStarted={onStarted}
+        />
+      </div>
+    </section>
+  ) : (
+    <section aria-label="Expense detail" className="flex min-h-[320px] items-center justify-center rounded-lg border border-dashed bg-card px-4 py-8 text-center">
+      <p className="max-w-sm text-sm text-muted-foreground">Choose an expense to inspect its fields, attendees, exceptions, comments, and receipt.</p>
+    </section>
+  );
+
+  return (
+    <div className="min-h-[360px] xl:min-h-0">
+      <ResizableDetailLayout label="Resize expense list and details" initialListPercent={42} list={list} detail={detail} />
+    </div>
+  );
+}
+
+function selectedItemExpenseId(item: ReportBatchExpenseResult): string | undefined {
+  const id = item.expense.expenseId;
+  return typeof id === 'string' && id.trim() ? id : undefined;
 }
 
 function HeaderV3({ report }: { report: ExpenseReport }) {
@@ -309,6 +436,41 @@ function HeaderV3({ report }: { report: ExpenseReport }) {
 
 function ResultContent({ result }: { result: ReportBatchResult }) {
   const [rawOpen, setRawOpen] = useState(false);
+  // One extraction job per report; its progress is shared by every entry row and
+  // by the "Extract all" action in the Expenses header.
+  const [extraction, setExtraction] = useState<ReceiptExtractionStatus | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [extractError, setExtractError] = useState<string | null>(null);
+  const [extracting, setExtracting] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    getAiStatus().then((value) => { if (current) setAiStatus(value); }).catch(() => { if (current) setAiStatus({ configured: false }); });
+    getReceiptExtraction(result.reportId).then((value) => { if (current) setExtraction(value); }).catch(() => { /* nothing stored yet */ });
+    return () => { current = false; };
+  }, [result.reportId]);
+
+  // Poll while the job runs so each entry fills in as its receipt is read.
+  const jobRunning = extraction?.running ?? false;
+  useEffect(() => {
+    if (!jobRunning) return;
+    const timer = setInterval(() => {
+      getReceiptExtraction(result.reportId).then(setExtraction).catch(() => { /* the next tick retries */ });
+    }, RECEIPT_EXTRACT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [jobRunning, result.reportId]);
+
+  const extractAll = async () => {
+    setExtracting(true);
+    setExtractError(null);
+    try {
+      setExtraction(await startReceiptExtraction(result.reportId));
+    } catch (err) {
+      setExtractError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExtracting(false);
+    }
+  };
   const headerV4 = result.headerV4.state === 'ok' ? result.headerV4.data : null;
   const v4Sections = result.headerV3 && headerV4 ? reportV4OnlySections(result.headerV3, headerV4) : [];
   const failedSections = [
@@ -339,50 +501,54 @@ function ResultContent({ result }: { result: ReportBatchResult }) {
       ) : null}
 
       {result.headerV3 && (
-        <DetailSection title="Report header (Reports v3)" defaultOpen>
+        <DetailSection title="Report header" defaultOpen>
+          {/* One header block: v3 fields, then the v4-only additions, then the
+              report-level exceptions and comments that belong to the header. */}
           <HeaderV3 report={result.headerV3} />
-        </DetailSection>
-      )}
-      {result.headerV4.state !== 'none' && (
-        <DetailSection title="Reports v4 supplement" badge={result.headerV4.state === 'unavailable' ? 'N/A' : String(v4Sections.reduce((sum, section) => sum + section.fields.length, 0))}>
-          {result.headerV4.state === 'unavailable' ? <p className="text-xs text-warning">{unavailableText(result.headerV4)}</p> : v4Sections.length === 0 ? (
-            <p className="text-xs text-muted-foreground">Reports v4 adds no fields beyond the v3 header.</p>
-          ) : (
-            <div className="space-y-2">
-              {v4Sections.map((section) => (
-                <div key={section.title}>
-                  <h4 className="mb-1 text-[11px] font-semibold">{section.title}</h4>
-                  <dl className="grid gap-1.5">{section.fields.map((field) => <Field key={field.label} {...field} />)}</dl>
+          <div className="mt-3 space-y-2 border-t pt-2">
+            <h4 className="text-[11px] font-semibold text-muted-foreground">Reports v4 additions</h4>
+            {result.headerV4.state === 'unavailable' ? <p className="text-xs text-warning">{unavailableText(result.headerV4)}</p>
+              : result.headerV4.state === 'none' ? <p className="text-xs text-muted-foreground">Reports v4 returned no header.</p>
+              : v4Sections.length === 0 ? <p className="text-xs text-muted-foreground">Reports v4 adds no fields beyond the v3 header.</p>
+              : (
+                <div className="space-y-2">
+                  {v4Sections.map((section) => (
+                    <div key={section.title}>
+                      <h5 className="mb-1 text-[11px] font-semibold">{section.title}</h5>
+                      <dl className="grid gap-1.5">{section.fields.map((field) => <Field key={field.label} {...field} />)}</dl>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+          </div>
+          <div className="mt-3 border-t pt-2">
+            <h4 className="text-[11px] font-semibold text-muted-foreground">Report exceptions · {sectionBadge(result.reportExceptions)}</h4>
+            <div className="mt-1">
+              <SectionBody section={result.reportExceptions} empty={result.reportExceptions.state === 'ok' && result.reportExceptions.data.length === 0}>
+                {(data) => <ExceptionsList items={data} />}
+              </SectionBody>
             </div>
-          )}
+          </div>
+          <div className="mt-3 border-t pt-2">
+            <h4 className="text-[11px] font-semibold text-muted-foreground">Report comments · {sectionBadge(result.reportComments)}</h4>
+            <div className="mt-1">
+              <SectionBody section={result.reportComments} empty={result.reportComments.state === 'ok' && result.reportComments.data.length === 0}>
+                {(data) => <CommentsList items={data} />}
+              </SectionBody>
+            </div>
+          </div>
         </DetailSection>
       )}
-      {result.headerV3 && (
-        <>
-          <DetailSection title="Report exceptions (v4)" badge={sectionBadge(result.reportExceptions)}>
-            <SectionBody section={result.reportExceptions} empty={result.reportExceptions.state === 'ok' && result.reportExceptions.data.length === 0}>
-              {(data) => <ExceptionsList items={data} />}
-            </SectionBody>
-          </DetailSection>
-          <DetailSection title="Report comments (v4)" badge={sectionBadge(result.reportComments)}>
-            <SectionBody section={result.reportComments} empty={result.reportComments.state === 'ok' && result.reportComments.data.length === 0}>
-              {(data) => <CommentsList items={data} />}
-            </SectionBody>
-          </DetailSection>
-        </>
-      )}
-      {!result.failedStep && (
-        <section aria-label="Expenses">
-          <h3 className="mb-1.5 text-[11px] font-semibold text-muted-foreground">Expenses (v4) · {result.expenses.length}</h3>
-          {result.expenses.length === 0 ? <p className="text-xs text-muted-foreground">This report has no expenses.</p> : (
-            <ul className="space-y-1.5">
-              {result.expenses.map((item, index) => <ExpenseCard key={item.expense.expenseId ?? index} item={item} index={index} />)}
-            </ul>
-          )}
-        </section>
-      )}
+      <ExpenseWorkspace
+        result={result}
+        extraction={extraction}
+        aiStatus={aiStatus}
+        extracting={extracting}
+        jobRunning={jobRunning}
+        extractError={extractError}
+        onExtractAll={() => void extractAll()}
+        onStarted={setExtraction}
+      />
 
       <div className="flex justify-end">
         <Button variant="outline" size="sm" onClick={() => setRawOpen(true)}>View raw JSON</Button>
@@ -438,10 +604,27 @@ export function ReportBatchDetail({ runId, row }: { runId: string | null; row: R
 
   return (
     <section aria-label="Report batch detail" className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border bg-card">
-      <div className="border-b px-3 py-2.5">
-        <h2 className="text-sm font-semibold">{row ? row.reportName || 'Report' : 'No report selected'}</h2>
-        {row && <p className="font-mono text-[11px] text-muted-foreground">{row.reportId}{row.ownerLoginId ? ` · ${row.ownerLoginId}` : ''}</p>}
-      </div>
+      {/* Same header shape as the Expense Reports result detail: name and ID,
+          then the amount with its statuses, so the two views read alike. */}
+      <header className="shrink-0 border-b px-3 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <h2 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{row ? row.reportName || 'Unnamed report' : 'No report selected'}</h2>
+          {row && <p className="break-all font-mono text-[10px] text-muted-foreground">{row.reportId}</p>}
+        </div>
+        {row && (
+          <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            {row.total !== undefined && (
+              <span className="text-lg font-semibold leading-tight tabular-nums">{fmtAmount(row.total, row.currencyCode) ?? '—'}</span>
+            )}
+            {row.ownerLoginId && <span className="break-all font-mono text-[11px] text-muted-foreground">{row.ownerLoginId}</span>}
+            <span className="ml-auto flex flex-wrap gap-1.5">
+              {row.approvalStatus && <Badge tone="primary" dot>{row.approvalStatus}</Badge>}
+              {row.paymentStatus && <Badge tone={/paid/i.test(row.paymentStatus) ? 'success' : 'muted'} dot>{row.paymentStatus}</Badge>}
+              {row.submitDate && <span className="text-[11px] text-muted-foreground">Submitted {fmtDate(row.submitDate)}</span>}
+            </span>
+          </div>
+        )}
+      </header>
       <div className="min-h-0 flex-1 overflow-auto p-3">{body}</div>
     </section>
   );

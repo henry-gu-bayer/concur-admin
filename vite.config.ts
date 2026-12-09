@@ -82,6 +82,15 @@ import {
   handleResumeReportBatch,
   handleStartReportBatch,
 } from './server/concurReportBatch';
+import {
+  handleAiStatus,
+  handleAnalyzeUploadedReceipt,
+  handleCancelReceiptExtraction,
+  handleCheckReceipt,
+  handleGetReceiptExtraction,
+  handleGetReceiptPage,
+  handleStartReceiptExtraction,
+} from './server/concurAi';
 import { createEntityRegistry } from './server/entities';
 import { enforceRequestPolicy, localRoutePolicy } from './server/httpSafety';
 
@@ -108,6 +117,9 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
     'LOG_LEVEL', 'LOG_DIR', 'DATA_DIR',
     'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
     'http_proxy', 'https_proxy', 'no_proxy',
+    // myGenAssist (MGA) — server-only like the Concur credentials: the access
+    // token must never reach the browser bundle (no VITE_ prefix).
+    'MGA_BASE_URL', 'MGA_ACCESS_TOKEN', 'MGA_DEFAULT_MODEL', 'MGA_IMAGE_MODEL', 'MGA_RECEIPT_PAGES',
   ]);
   for (const [key, value] of Object.entries(env)) {
     if ((key.startsWith('CONCUR_') || serverEnvironmentKeys.has(key)) && value && !process.env[key]) {
@@ -149,6 +161,8 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
         const travelProfileDetailMatch = url.match(/^\/api\/local\/travel-profiles\/detail\/([^/?]+)(?:\?.*)?$/);
         const userProfileRefreshMatch = url.match(/^\/api\/local\/users\/([^/?]+)\/profile-refresh(?:\?.*)?$/);
         const reportBatchRunMatch = url.match(/^\/api\/local\/report-batch\/runs\/([^/?]+)(?:\/(cancel|resume|delete)|\/reports\/([^/?]+))?(?:\?.*)?$/);
+        const receiptPageMatch = url.match(/^\/api\/local\/ai\/receipt-pages\/([^/?]+)\/([^/?]+)\/(\d+)(?:\?.*)?$/);
+        const receiptJobMatch = url.match(/^\/api\/local\/ai\/receipt-extract\/([^/?]+)(?:\/(cancel))?(?:\?.*)?$/);
         const reportBatchFileMatch = url.match(/^\/api\/local\/report-batch\/reports\/([^/?]+)\/files\/([^/?]+)(?:\?.*)?$/);
         const decodedItemId = itemsMatch ? decodeRouteSegment(itemsMatch[1]) : null;
         const decodedItemV3Id = itemsV3Match ? decodeRouteSegment(itemsV3Match[1]) : null;
@@ -157,6 +171,15 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
         const decodedSpendProfileId = spendProfileDetailMatch ? decodeRouteSegment(spendProfileDetailMatch[1]) : null;
         const decodedTravelProfileId = travelProfileDetailMatch ? decodeRouteSegment(travelProfileDetailMatch[1]) : null;
         const decodedUserProfileRefreshId = userProfileRefreshMatch ? decodeRouteSegment(userProfileRefreshMatch[1]) : null;
+        const decodedReceiptReportId = receiptPageMatch ? decodeRouteSegment(receiptPageMatch[1]) : null;
+        const decodedReceiptExpenseId = receiptPageMatch ? decodeRouteSegment(receiptPageMatch[2]) : null;
+        const decodedReceiptJobReportId = receiptJobMatch ? decodeRouteSegment(receiptJobMatch[1]) : null;
+        if ((receiptPageMatch && (decodedReceiptReportId === null || decodedReceiptExpenseId === null))
+          || (receiptJobMatch && decodedReceiptJobReportId === null)) {
+          res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ error: 'Invalid encoded path parameter' }));
+          return;
+        }
         const decodedBatchRunId = reportBatchRunMatch ? decodeRouteSegment(reportBatchRunMatch[1]) : null;
         const decodedBatchReportId = reportBatchRunMatch?.[3] ? decodeRouteSegment(reportBatchRunMatch[3]) : null;
         const decodedBatchFileReportId = reportBatchFileMatch ? decodeRouteSegment(reportBatchFileMatch[1]) : null;
@@ -346,6 +369,19 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
           handleGetActiveUsers(res, entityId);
         } else if (url.split('?')[0] === '/api/local/report-batch/start') {
           handleStartReportBatch(req, res, entityId);
+        } else if (url.split('?')[0] === '/api/local/ai/status') {
+          handleAiStatus(res);
+        } else if (url.split('?')[0] === '/api/local/ai/receipt-check') {
+          void handleCheckReceipt(req, res, entityId);
+        } else if (url.split('?')[0] === '/api/local/ai/receipt-analyze') {
+          void handleAnalyzeUploadedReceipt(req, res);
+        } else if (url.split('?')[0] === '/api/local/ai/receipt-extract') {
+          void handleStartReceiptExtraction(req, res, entityId);
+        } else if (receiptPageMatch) {
+          handleGetReceiptPage(res, entityId, decodedReceiptReportId!, decodedReceiptExpenseId!, Number(receiptPageMatch[3]));
+        } else if (receiptJobMatch) {
+          if (receiptJobMatch[2] === 'cancel') handleCancelReceiptExtraction(res, entityId, decodedReceiptJobReportId!);
+          else handleGetReceiptExtraction(res, entityId, decodedReceiptJobReportId!);
         } else if (url.split('?')[0] === '/api/local/report-batch/reports') {
           handleListAllReportRows(res, entityId);
         } else if (url.split('?')[0] === '/api/local/report-batch/reports/delete-all') {

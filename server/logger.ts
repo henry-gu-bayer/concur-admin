@@ -56,7 +56,13 @@ const SENSITIVE_KEYS = new Set([
   'client_id', 'client_secret', 'secret', 'access_token', 'refresh_token',
   'id_token', 'token', 'password', 'authorization',
 ]);
-const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key']);
+// Header values are masked by an allowlist, not by the key-name substring rule
+// used for JSON keys: `x-baychatgpt-accesstoken` is MGA's bearer credential and
+// must be masked even though it is not named `authorization`.
+const SENSITIVE_HEADERS = new Set([
+  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key',
+  'x-baychatgpt-accesstoken',
+]);
 const SAFE_KEYS = new Set(['token_type', 'expires_in', 'refresh_expires_in', 'refresh_token_expires_in', 'scope']);
 const JWT_RE = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 

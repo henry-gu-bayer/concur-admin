@@ -1775,3 +1775,78 @@ export interface ReportBatchResult {
   failedStep?: ReportBatchFailedStep;
   error?: string;
 }
+
+/* ── AI (myGenAssist) — response shapes from /api/local/ai/* ───────── */
+
+export interface AiStatus {
+  configured: boolean;
+  baseUrl?: string;
+  defaultModel?: string;
+  imageModel?: string;
+  /** Pages per receipt sent to the vision model (MGA_RECEIPT_PAGES). */
+  receiptPages?: number;
+  error?: string;
+}
+
+export interface AiReceiptCheck {
+  documentType: string;
+  merchant?: string;
+  date?: string;
+  total?: string;
+  currency?: string;
+  matchesExpense: 'yes' | 'no' | 'unclear';
+  issues: string[];
+  notes?: string;
+  model: string;
+}
+
+/* ── Receipt extraction (MGA vision) — /api/local/ai/receipt-extract/* ── */
+
+export type ReceiptItemState = 'pending' | 'running' | 'ok' | 'failed' | 'skipped';
+
+export interface ReceiptLineItem {
+  description?: string;
+  quantity?: string;
+  unitPrice?: string;
+  amount?: string;
+}
+
+export interface ReceiptFields {
+  documentType?: string;
+  language?: string;
+  supplier?: string;
+  supplierTaxId?: string;
+  invoiceNumber?: string;
+  transactionDate?: string;
+  transactionAmount?: string;
+  currency?: string;
+  taxAmount?: string;
+  invoiceType?: string;
+  lineItems?: ReceiptLineItem[];
+  supportingDocumentType?: string;
+  supportingDocumentNote?: string;
+  matchesExpense?: 'yes' | 'no' | 'unclear';
+  issues?: string[];
+  rawText?: string;
+}
+
+export interface ReceiptExtractionItem {
+  expenseId: string;
+  state: ReceiptItemState;
+  pages: number[];
+  totalPages?: number;
+  source: 'images' | 'text';
+  model?: string;
+  elapsedMs?: number;
+  extractedAt?: string;
+  fields?: ReceiptFields;
+  error?: string;
+}
+
+export interface ReceiptExtractionStatus {
+  reportId: string;
+  running: boolean;
+  expenseIds: string[];
+  items: Record<string, ReceiptExtractionItem>;
+  updatedAt: string | null;
+}

@@ -16,6 +16,7 @@ import type { TravelRequestCustomDisplayField } from './travelRequestFields';
 import type { EntriesResult, ExpenseAttendeeV4, ExpenseEntry, ExpenseReport, ExpenseReportV4, ExpenseV4, ReportCommentV4, ReportExceptionV4, ReportQuery, ReportSearchResult, TravelRequestExpectedExpenseV4, TravelRequestV4 } from '../types';
 import { reportV4OnlySections } from './reportV4Fields';
 import { expenseV4OnlySections } from './expenseV4Fields';
+import { ReceiptAnalysisPanel } from './ReceiptAnalysisPanel';
 import { useResolvedUserReferences } from './UserReferenceDetails';
 import countriesData from '../data/countries.json';
 import subdivisionsData from '../data/subdivisions.json';
@@ -3219,6 +3220,8 @@ function EntryDetails({
   const [labelWidth, setLabelWidth] = useState(144);
   const [apiLabelWidth, setApiLabelWidth] = useState(180);
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
+  // The downloaded receipt itself, reused for AI analysis so the file is fetched once.
+  const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null);
   const [receiptContentType, setReceiptContentType] = useState('application/pdf');
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
@@ -3377,6 +3380,7 @@ function EntryDetails({
     let cancelled = false;
     let objectUrl: string | null = null;
     setReceiptUrl(null);
+    setReceiptBlob(null);
     setReceiptError(null);
     if (!entryId || !hasReceipt) {
       setReceiptLoading(false);
@@ -3392,6 +3396,7 @@ function EntryDetails({
         objectUrl = URL.createObjectURL(receipt.blob);
         setReceiptContentType(receipt.contentType);
         setReceiptUrl(objectUrl);
+        setReceiptBlob(receipt.blob);
       })
       .catch((err) => {
         if (!cancelled) setReceiptError(err instanceof Error ? err.message : String(err));
@@ -3532,6 +3537,12 @@ function EntryDetails({
           <div aria-label="Scrollable entry details" className="space-y-4 p-4 xl:min-h-0 xl:overflow-auto" style={detailWidthStyle(labelWidth)}>
           <FieldWidthControl value={labelWidth} onChange={setLabelWidth} />
           <ExpenseEntryFormSection key={`${reportId}-${expenseUuid ?? entryId}-${entityId}`} reportId={reportId} entry={entry} expense={expenseV4} entityId={entityId} />
+          {hasReceipt && (
+            <section aria-label="AI receipt analysis" className="rounded-md border bg-card px-3 py-2.5">
+              <h3 className="mb-1.5 text-[11px] font-semibold text-muted-foreground">AI receipt analysis</h3>
+              <ReceiptAnalysisPanel entry={entry} expenseV4={expenseV4} receiptBlob={receiptBlob} />
+            </section>
+          )}
           </div>
         )}
         detail={(
