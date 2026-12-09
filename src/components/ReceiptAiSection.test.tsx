@@ -78,11 +78,15 @@ describe('ReceiptAiSection', () => {
     expect(within(screen.getByRole('dialog', { name: 'Receipt text · E1' })).getByText('INVOICE TEXT')).toBeInTheDocument();
   });
 
-  it('embeds the PDF preview when the user asks for it and there is no result yet', async () => {
-    const user = userEvent.setup();
+  it('shows the receipt page image before any AI extraction', () => {
     renderSection();
-    await user.click(screen.getByRole('button', { name: 'Show receipt preview' }));
-    expect(screen.getByLabelText('Receipt for expense E1')).toHaveAttribute('data', '/api/local/report-batch/reports/R1/files/E1.pdf');
+    // The page image comes straight from the PDF, so it does not wait for the
+    // (slow) AI extraction.
+    expect(screen.getByRole('img', { name: 'Receipt page 1 for expense E1' }))
+      .toHaveAttribute('src', '/api/local/ai/receipt-pages/R1/E1/1');
+    expect(screen.getByRole('link', { name: 'Open the full PDF' }))
+      .toHaveAttribute('href', '/api/local/report-batch/reports/R1/files/E1.pdf');
+    expect(screen.getByText(/No AI extraction yet/)).toBeInTheDocument();
   });
 
   it('hides extraction when no image model is configured', () => {

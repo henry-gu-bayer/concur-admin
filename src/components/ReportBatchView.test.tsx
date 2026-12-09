@@ -467,6 +467,9 @@ describe('ReportBatchView results', () => {
     const pane = within(detail).getByRole('region', { name: 'Expense detail' });
     expect(within(pane).getByText('1. Hotel')).toBeInTheDocument();
     expect(within(pane).getByRole('link', { name: 'Receipt PDF' })).toBeInTheDocument();
+    // The receipt image is visible immediately, without running AI extraction.
+    expect(within(pane).getByRole('img', { name: 'Receipt page 1 for expense E1' }))
+      .toHaveAttribute('src', '/api/local/ai/receipt-pages/R1/E1/1');
   });
 
   it('shows the report amount and statuses in the header', async () => {
