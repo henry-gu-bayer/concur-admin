@@ -60,7 +60,7 @@ export function HomeView({ onOpenCategory }: { onOpenCategory: (id: string) => v
   const iconTone = entityTone(entity);
   const arrowHover = entity && isUat(entity.id, entity.label)
     ? 'group-hover:text-uat group-focus-visible:text-uat'
-    : 'group-hover:text-primary group-focus-visible:text-primary';
+    : 'group-hover:text-action group-focus-visible:text-action';
 
   // Sections and features carry different roles, so they look different:
   // a section is a quiet, non-interactive label sitting on a rule that runs to

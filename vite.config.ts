@@ -25,7 +25,7 @@ import {
   handleGetListItemsV3,
   handleRefreshListItemsV3,
 } from './server/concurListItemsV3';
-import { handleGetApiLogEntries, handleListApiLogs } from './server/apiLogs';
+import { handleGetApiLogEntries, handleListApiLogs, parseApiLogSource } from './server/apiLogs';
 import { handleGetForms, handleRefreshForms } from './server/concurForms';
 import { handleGetLocalityCountries, handleRefreshLocalityCountries } from './server/concurLocalities';
 import {
@@ -156,7 +156,7 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
         const itemsV3Match = url.match(/^\/api\/local\/v3\/list-items\/([^/?]+)(\/refresh)?(\?.*)?$/);
         const itemsMatch = url.match(/^\/api\/local\/list-items\/([^/?]+)(\/refresh|\/children)?(\?.*)?$/);
         const userGroupMatch = url.match(/^\/api\/local\/expense-groups\/user\/([^/?]+)(\?.*)?$/);
-        const apiLogMatch = url.match(/^\/api\/local\/api-logs\/([^/?]+)$/);
+        const apiLogMatch = url.match(/^\/api\/local\/api-logs\/([^/?]+)(?:\?.*)?$/);
         const spendProfileDetailMatch = url.match(/^\/api\/local\/spend-profiles\/detail\/([^/?]+)(?:\?.*)?$/);
         const travelProfileDetailMatch = url.match(/^\/api\/local\/travel-profiles\/detail\/([^/?]+)(?:\?.*)?$/);
         const userProfileRefreshMatch = url.match(/^\/api\/local\/users\/([^/?]+)\/profile-refresh(?:\?.*)?$/);
@@ -205,9 +205,9 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
           res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
           res.end(JSON.stringify({ entities: createEntityRegistry().list() }));
         } else if (apiLogMatch) {
-          handleGetApiLogEntries(res, entityId, decodedLogName!);
-        } else if (url === '/api/local/api-logs') {
-          handleListApiLogs(res, entityId);
+          handleGetApiLogEntries(res, entityId, decodedLogName!, parseApiLogSource(new URL(url, 'http://local').searchParams.get('source')));
+        } else if (url.split('?')[0] === '/api/local/api-logs') {
+          handleListApiLogs(res, entityId, parseApiLogSource(new URL(url, 'http://local').searchParams.get('source')));
         } else if (url.startsWith('/api/local/expense-groups/refresh')) {
           void handleRefreshExpenseGroups(res, entityId);
         } else if (userGroupMatch) {

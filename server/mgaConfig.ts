@@ -10,9 +10,13 @@
  * approach the Concur entity registry uses for a half-configured entity.
  */
 
-/** Default number of receipt pages sent to the vision model when MGA_RECEIPT_PAGES is unset. */
-export const DEFAULT_RECEIPT_PAGES = 1;
+/**
+ * Default number of receipt pages sent to the vision model when MGA_RECEIPT_PAGES
+ * is unset. Matches the PDF extractor's hard cap so multi-page invoices are
+ * read in full unless an operator deliberately lowers the limit.
+ */
 export const MAX_RECEIPT_PAGES = 8;
+export const DEFAULT_RECEIPT_PAGES = MAX_RECEIPT_PAGES;
 
 export interface MgaConfig {
   /** Base URL including the version segment, e.g. https://host/api/v2 (no trailing slash). */
@@ -22,8 +26,9 @@ export interface MgaConfig {
   imageModel: string;
   /**
    * Pages of each receipt PDF sent to the image model (1–8).
-   * Defaults to 1: a receipt's primary document is page 1, and each extra page
-   * costs another ~30–75 s and another model call.
+   * Defaults to 8 (the extractor cap): every embedded page is sent in one
+   * request so the model can merge a multi-page invoice. Lower the value to
+   * trade completeness for speed/cost (~30–75 s per page).
    */
   receiptPages: number;
 }

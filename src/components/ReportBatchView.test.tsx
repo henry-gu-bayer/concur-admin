@@ -14,6 +14,11 @@ const api = vi.hoisted(() => ({
   resumeReportBatch: vi.fn(),
   deleteSelectedReportResults: vi.fn(),
   deleteAllReportResults: vi.fn(),
+  fetchReportBatchReceiptFile: vi.fn(async () => ({
+    blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+    contentType: 'application/pdf',
+    fileName: 'E1.pdf',
+  })),
 }));
 
 vi.mock('../api/reportBatchApi', async (importOriginal) => ({
@@ -32,10 +37,27 @@ const aiApi = vi.hoisted(() => ({
 
 vi.mock('../api/aiApi', () => aiApi);
 
+vi.mock('../api/reportFormFieldsApi', () => ({
+  fetchReportFormFields: vi.fn().mockResolvedValue([
+    { fieldId: 'Name', fieldName: 'Report name', fieldSequence: 1 },
+    { fieldId: 'OwnerLoginID', fieldName: 'Owner login ID', fieldSequence: 2 },
+  ]),
+  fetchLinkedReportValue: vi.fn(),
+}));
+
+vi.mock('../api/expenseFormFieldsApi', () => ({
+  fetchExpenseFormFields: vi.fn().mockResolvedValue([
+    { fieldId: 'ExpName', fieldName: 'Expense type', fieldSequence: 1 },
+    { fieldId: 'TxnAmount', fieldName: 'Amount', fieldSequence: 2 },
+    { fieldId: 'BusinessPurpose', fieldName: 'Business purpose', fieldSequence: 3 },
+  ]),
+}));
+
 import { ReportBatchActiveError } from '../api/reportBatchApi';
 import { ReportBatchView, REPORT_BATCH_POLL_MS } from './ReportBatchView';
 import { clearReportBatchResultCache } from './ReportBatchDetail';
 import { reportBatchViewSessions } from './reportBatchSessionCache';
+import { setActiveEntity } from '../entities/entityStore';
 
 const RUN_ID = '20261203T140501Z-abcdef';
 
@@ -99,10 +121,22 @@ beforeEach(() => {
   for (const fn of Object.values(aiApi)) if (typeof fn === 'function' && 'mockReset' in fn) (fn as ReturnType<typeof vi.fn>).mockReset();
   aiApi.getAiStatus.mockResolvedValue({ configured: true, defaultModel: 'text', imageModel: 'vision' });
   aiApi.getReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: false, expenseIds: [], items: {}, updatedAt: null });
+  api.fetchReportBatchReceiptFile.mockResolvedValue({
+    blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+    contentType: 'application/pdf',
+    fileName: 'E1.pdf',
+  });
   api.listAllReportRows.mockResolvedValue([]);
   customAllRows = false;
   reportBatchViewSessions.clear();
   clearReportBatchResultCache();
+  setActiveEntity('us-uat');
+  if (typeof URL.createObjectURL !== 'function') {
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: () => 'blob:mock-receipt' });
+  }
+  if (typeof URL.revokeObjectURL !== 'function') {
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: () => undefined });
+  }
 });
 
 afterEach(() => {
@@ -424,52 +458,89 @@ describe('ReportBatchView results', () => {
     expect(within(screen.getByRole('table', { name: 'Batch reports' })).getAllByRole('row')).toHaveLength(4);
   });
 
-  it('shows one header block with the v4 additions, report exceptions, and comments', async () => {
+  it('shows the configured report header form, with raw fields and related lists behind actions', async () => {
     const user = await renderComplete();
     await user.click(screen.getByText('Berlin trip'));
     const detail = screen.getByRole('region', { name: 'Report batch detail' });
 
-    // One section now: v3 header fields, v4 additions, exceptions, and comments.
-    expect(await within(detail).findByRole('button', { name: 'Collapse Report header' })).toBeInTheDocument();
-    expect(within(detail).queryByRole('button', { name: /Reports v4 supplement/ })).not.toBeInTheDocument();
-    expect(within(detail).queryByRole('button', { name: /Report exceptions (v4)/ })).not.toBeInTheDocument();
+    expect(await within(detail).findByRole('region', { name: 'Report header form' })).toBeInTheDocument();
+    expect(within(detail).getByText('Report name')).toBeInTheDocument();
     expect(within(detail).getAllByText('alice@x.com').length).toBeGreaterThan(0);
-    expect(within(detail).getByText('RN-1')).toBeInTheDocument();
-    expect(within(detail).getByText('Report level warning')).toBeInTheDocument();
-    expect(within(detail).getByText('Header note')).toBeInTheDocument();
+    const headerActions = within(detail).getByRole('group', { name: 'Report actions' });
+    expect(within(headerActions).getByRole('button', { name: 'API details' })).toHaveClass('text-action');
+    expect(within(headerActions).getByRole('button', { name: 'Exceptions (1)' })).toHaveClass('text-action');
+    expect(within(headerActions).getByRole('button', { name: 'Comments (1)' })).toHaveClass('text-action');
+    const viewEntries = within(headerActions).getByRole('button', { name: 'View entries (1)' });
+    expect(viewEntries).toHaveClass('bg-primary', 'text-primary-foreground');
+    expect(viewEntries).not.toHaveClass('text-action');
+    expect(within(detail).queryByRole('table', { name: /Entries for/ })).not.toBeInTheDocument();
+
+    await user.click(within(detail).getByRole('button', { name: 'API details' }));
+    const apiDialog = screen.getByRole('dialog', { name: /Report API details/ });
+    expect(within(apiDialog).getByText('RN-1')).toBeInTheDocument();
+    await user.click(within(apiDialog).getAllByRole('button', { name: 'Close' })[1]);
+
+    await user.click(within(detail).getByRole('button', { name: 'Exceptions (1)' }));
+    const exceptionsDialog = screen.getByRole('dialog', { name: /Report exceptions/ });
+    expect(within(exceptionsDialog).getByText('Report level warning')).toBeInTheDocument();
+    await user.click(within(exceptionsDialog).getAllByRole('button', { name: 'Close' })[1]);
+
+    await user.click(within(detail).getByRole('button', { name: 'Comments (1)' }));
+    const commentsDialog = screen.getByRole('dialog', { name: /Report comments/ });
+    expect(within(commentsDialog).getByText('Header note')).toBeInTheDocument();
   });
 
-  it('puts the receipt and its AI result inside the entry section', async () => {
-    const user = await renderComplete();
+  async function openEntries(user: Awaited<ReturnType<typeof renderComplete>>) {
     await user.click(screen.getByText('Berlin trip'));
     const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    await user.click(await within(detail).findByRole('button', { name: 'View entries (1)' }));
+    // Full-screen entries remount the detail outside the batch list split.
+    return screen.getByRole('region', { name: 'Report batch detail' });
+  }
 
-    await user.click(await within(detail).findByRole('row', { name: /Hotel/ }));
-    expect(within(detail).getByText('Ann Lee')).toBeInTheDocument();
-    expect(within(detail).getByText('Missing receipt')).toBeInTheDocument();
-    expect(within(detail).getByText('Customer visit')).toBeInTheDocument();
-    // The receipt and the AI action live with the entry, not in a report-level panel.
-    expect(within(detail).getByRole('button', { name: /Receipt & AI extraction/ })).toBeInTheDocument();
-    expect(within(detail).getByRole('link', { name: 'Receipt PDF' })).toHaveAttribute('href', '/api/local/report-batch/reports/R1/files/E1.pdf');
-  });
-
-  it('shows expenses as a selectable list with a detail pane', async () => {
+  it('opens a full-screen entries workspace from View entries, and Back to report restores the header', async () => {
     const user = await renderComplete();
-    await user.click(screen.getByText('Berlin trip'));
-    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    const detail = await openEntries(user);
 
-    // List + detail, like the Expense Reports entry view.
-    const list = await within(detail).findByRole('table', { name: 'Expenses' });
+    expect(within(detail).getByRole('region', { name: 'Expense entries for Berlin trip' })).toBeInTheDocument();
+    expect(within(detail).queryByRole('region', { name: 'Report header form' })).not.toBeInTheDocument();
+    // The batch list is hidden while entries fill the category, like Expense Reports.
+    expect(screen.queryByRole('region', { name: 'Report batch results' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Batch reports' })).not.toBeInTheDocument();
+
+    const entryActions = within(detail).getByRole('navigation', { name: 'Report actions' });
+    expect(within(entryActions).getByRole('button', { name: 'Report header' })).toHaveClass('text-action');
+    expect(within(entryActions).getByRole('button', { name: 'Comments (1)' })).toHaveClass('text-action');
+    expect(within(entryActions).getByRole('button', { name: 'Exceptions (1)' })).toHaveClass('text-action');
+
+    const list = within(detail).getByRole('table', { name: 'Entries for Berlin trip' });
     expect(within(list).getAllByRole('row')).toHaveLength(2); // header + one expense
-    expect(within(detail).getByText(/Choose an expense to inspect its fields/)).toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: /View entry Hotel details from type/ })).toBeInTheDocument();
 
-    await user.click(within(list).getByRole('row', { name: /Hotel/ }));
-    const pane = within(detail).getByRole('region', { name: 'Expense detail' });
-    expect(within(pane).getByText('1. Hotel')).toBeInTheDocument();
-    expect(within(pane).getByRole('link', { name: 'Receipt PDF' })).toBeInTheDocument();
-    // The receipt image is visible immediately, without running AI extraction.
-    expect(within(pane).getByRole('img', { name: 'Receipt page 1 for expense E1' }))
-      .toHaveAttribute('src', '/api/local/ai/receipt-pages/R1/E1/1');
+    const pane = within(detail).getByLabelText('Entry details');
+    expect(await within(pane).findByRole('region', { name: 'Expense entry form' })).toBeInTheDocument();
+    expect(within(pane).getByText('Customer visit')).toBeInTheDocument();
+    expect(within(pane).getByLabelText('Receipt preview')).toBeInTheDocument();
+    expect(within(pane).getByRole('region', { name: 'AI receipt analysis' })).toBeInTheDocument();
+    expect(await within(pane).findByLabelText(/Receipt PDF for Hotel/)).toBeInTheDocument();
+    expect(api.fetchReportBatchReceiptFile).toHaveBeenCalledWith('R1', 'E1.pdf');
+
+    await user.click(within(pane).getByRole('button', { name: 'Attendees (1)' }));
+    const attendeesDialog = screen.getByRole('dialog', { name: /Expense attendees/ });
+    expect(within(attendeesDialog).getByText('Ann Lee')).toBeInTheDocument();
+    await user.click(within(attendeesDialog).getAllByRole('button', { name: 'Close' })[1]);
+
+    await user.click(within(pane).getByRole('button', { name: 'Exceptions (1)' }));
+    const expenseExceptionsDialog = screen.getByRole('dialog', { name: /Expense exceptions/ });
+    expect(within(expenseExceptionsDialog).getByText('Missing receipt')).toBeInTheDocument();
+    await user.click(within(expenseExceptionsDialog).getAllByRole('button', { name: 'Close' })[1]);
+
+    await user.click(within(detail).getByRole('button', { name: 'Back to report' }));
+    const headerDetail = screen.getByRole('region', { name: 'Report batch detail' });
+    expect(await within(headerDetail).findByRole('region', { name: 'Report header form' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Report batch results' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Batch reports' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Expense entries for Berlin trip' })).not.toBeInTheDocument();
   });
 
   it('shows the report amount and statuses in the header', async () => {
@@ -481,10 +552,9 @@ describe('ReportBatchView results', () => {
     expect(within(header).getByText('Approved')).toBeInTheDocument();
   });
 
-  it('offers Extract all receipts once in the Expenses header', async () => {
+  it('offers Extract all receipts once in the entries workspace header', async () => {
     const user = await renderComplete();
-    await user.click(screen.getByText('Berlin trip'));
-    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    const detail = await openEntries(user);
     expect(await within(detail).findByRole('button', { name: 'Extract all receipts with AI' })).toBeInTheDocument();
     expect(within(detail).getAllByRole('button', { name: 'Extract all receipts with AI' })).toHaveLength(1);
   });
@@ -492,18 +562,15 @@ describe('ReportBatchView results', () => {
   it('extracts a single entry from its own section', async () => {
     aiApi.startReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: true, expenseIds: ['E1'], items: {}, updatedAt: null });
     const user = await renderComplete();
-    await user.click(screen.getByText('Berlin trip'));
-    const detail = screen.getByRole('region', { name: 'Report batch detail' });
-    await user.click(await within(detail).findByRole('row', { name: /Hotel/ }));
+    const detail = await openEntries(user);
     await user.click(within(detail).getByRole('button', { name: 'Extract with AI' }));
     expect(aiApi.startReceiptExtraction).toHaveBeenCalledWith('R1', ['E1']);
   });
 
-  it('extracts every receipt from the Expenses header', async () => {
+  it('extracts every receipt from the entries workspace header', async () => {
     aiApi.startReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: true, expenseIds: ['E1'], items: {}, updatedAt: null });
     const user = await renderComplete();
-    await user.click(screen.getByText('Berlin trip'));
-    const detail = screen.getByRole('region', { name: 'Report batch detail' });
+    const detail = await openEntries(user);
     await user.click(await within(detail).findByRole('button', { name: 'Extract all receipts with AI' }));
     expect(aiApi.startReceiptExtraction).toHaveBeenCalledWith('R1');
     expect(await within(detail).findByText(/0 of 1 processed/)).toBeInTheDocument();
@@ -516,9 +583,7 @@ describe('ReportBatchView results', () => {
     };
     aiApi.getReceiptExtraction.mockResolvedValue({ reportId: 'R1', running: false, expenseIds: ['E1'], items: { E1: completed }, updatedAt: 'now' });
     const user = await renderComplete();
-    await user.click(screen.getByText('Berlin trip'));
-    const detail = screen.getByRole('region', { name: 'Report batch detail' });
-    await user.click(await within(detail).findByRole('row', { name: /Hotel/ }));
+    const detail = await openEntries(user);
     expect(await within(detail).findByText('Shop')).toBeInTheDocument();
     expect(within(detail).getByText('Matches entry')).toBeInTheDocument();
     // Shown on the entry and again in the extracted receipt, so compare across both.
@@ -528,10 +593,10 @@ describe('ReportBatchView results', () => {
   it('reads a stored result once and reuses it on re-select', async () => {
     const user = await renderComplete();
     await user.click(screen.getByText('Berlin trip'));
-    await screen.findByRole('button', { name: 'Collapse Report header' });
+    await screen.findByRole('region', { name: 'Report header form' });
     await user.click(screen.getByText('Paris'));
     await user.click(screen.getByText('Berlin trip'));
-    await screen.findByRole('button', { name: 'Collapse Report header' });
+    await screen.findByRole('region', { name: 'Report header form' });
     expect(api.getReportBatchResult.mock.calls.filter((call) => call[1] === 'R1')).toHaveLength(1);
   });
 
@@ -559,9 +624,12 @@ describe('ReportBatchView results', () => {
     await user.click(await screen.findByText('Berlin trip'));
     const detail = screen.getByRole('region', { name: 'Report batch detail' });
     expect(await within(detail).findByText(/Reports v4 header, Report comments, Expense 1 attendees/)).toBeInTheDocument();
-    await user.click(within(detail).getByRole('row', { name: /Hotel/ }));
-    expect(within(detail).queryByText(/Accept-Language/)).not.toBeInTheDocument();
-    expect(within(detail).queryByText(/boom|HTTP 400 — raw/)).not.toBeInTheDocument();
+    await user.click(within(detail).getByRole('button', { name: 'View entries (1)' }));
+    const entriesDetail = screen.getByRole('region', { name: 'Report batch detail' });
+    const pane = await within(entriesDetail).findByLabelText('Entry details');
+    expect(within(pane).getByRole('button', { name: 'Attendees N/A' })).toBeDisabled();
+    expect(within(entriesDetail).queryByText(/Accept-Language/)).not.toBeInTheDocument();
+    expect(within(entriesDetail).queryByText(/boom|HTTP 400 — raw/)).not.toBeInTheDocument();
   });
 
   it('opens the raw JSON in a dialog', async () => {

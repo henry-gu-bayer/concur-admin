@@ -131,7 +131,7 @@ export function ProfileDetailSection({
         aria-expanded={open}
         aria-controls={contentId}
         onClick={() => setOpen((value) => !value)}
-        className={`flex w-full items-center justify-between gap-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${compact ? 'px-2.5 py-1.5' : 'px-3 py-2'} ${open ? 'bg-primary/5 text-primary' : 'bg-muted/20 text-foreground hover:bg-accent/60'}`}
+        className={`flex w-full items-center justify-between gap-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${compact ? 'px-2.5 py-1.5' : 'px-3 py-2'} ${open ? 'bg-action/5 text-action' : 'bg-muted/20 text-foreground hover:bg-accent/60'}`}
       >
         <span className={`${compact ? 'text-[11px]' : 'text-xs'} font-semibold`}>{title}</span>
         <span aria-hidden="true" className="text-[10px] font-medium text-muted-foreground">{open ? 'Hide' : 'Show'}</span>

@@ -494,11 +494,11 @@ export function ListsView() {
 
         {/* Row 2: retrieval actions + snapshot meta */}
         <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2 xl:border-t-0 xl:pl-0" aria-label="List retrieval actions">
-          <Button size="sm" variant="outline" className="!h-9 text-primary" loading={refreshing} disabled={retrievingAllItems} onClick={retrieveLists}>
+          <Button size="sm" variant="outline" className="!h-9" loading={refreshing} disabled={retrievingAllItems} onClick={retrieveLists}>
             {!refreshing && <ArrowClockwiseIcon size={16} aria-hidden="true" />}
             {refreshing ? 'Retrieving lists…' : 'Retrieve Lists'}
           </Button>
-          <Button size="sm" variant="outline" className="!h-9 text-primary" loading={retrievingAllItems} disabled={refreshing || !snapshot} onClick={retrieveAllListItems}>
+          <Button size="sm" variant="outline" className="!h-9" loading={retrievingAllItems} disabled={refreshing || !snapshot} onClick={retrieveAllListItems}>
             {!retrievingAllItems && <DownloadSimpleIcon size={16} aria-hidden="true" />}
             {retrievingAllItems ? 'Retrieving items…' : 'Retrieve All List Items'}
           </Button>

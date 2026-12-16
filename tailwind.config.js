@@ -23,6 +23,7 @@ export default {
         success: { DEFAULT: 'hsl(var(--success))', foreground: 'hsl(var(--success-foreground))' },
         warning: { DEFAULT: 'hsl(var(--warning))', foreground: 'hsl(var(--warning-foreground))' },
         uat: 'hsl(var(--uat))',
+        action: 'hsl(var(--action))',
       },
       borderRadius: {
         lg: 'var(--radius)',

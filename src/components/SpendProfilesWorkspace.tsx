@@ -509,7 +509,7 @@ export function SpendProfilesWorkspace({ entityId, profileKind = 'spend' }: { en
         <div className="mt-2 flex items-center gap-3 border-t pt-2 text-[11px] text-muted-foreground">
           <span className="min-w-0 flex-1 truncate font-mono">{filterExpression(cleanFilters(filters)) || 'Add conditions to filter any visible or available field.'}</span>
           <span>{conditionCount} condition{conditionCount === 1 ? '' : 's'} · {groupCount} group{groupCount === 1 ? '' : 's'} · {total.toLocaleString()} matches</span>
-          {filters.items.length ? <button type="button" disabled={browseUnavailable} className="font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { const cleared = emptyFilters(); setFilters(cleared); setAppliedFilters(cleared); }}>Clear all</button> : null}
+          {filters.items.length ? <button type="button" disabled={browseUnavailable} className="font-medium text-action hover:underline disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { const cleared = emptyFilters(); setFilters(cleared); setAppliedFilters(cleared); }}>Clear all</button> : null}
         </div>
       </div>
 
@@ -542,7 +542,7 @@ export function SpendProfilesWorkspace({ entityId, profileKind = 'spend' }: { en
             {(['identity', 'spend', 'custom'] as SpendColumnGroup[]).map((group) => {
               const groupColumns = allColumns.filter((column) => column.group === group);
               const allVisible = groupColumns.length > 0 && groupColumns.every((column) => visibleKeys.includes(column.key));
-              return <button key={group} type="button" className={`rounded px-1.5 py-0.5 font-medium ${allVisible ? 'bg-primary/10 text-primary' : 'hover:bg-muted'}`} onClick={() => setVisibleKeys((current) => {
+              return <button key={group} type="button" className={`rounded px-1.5 py-0.5 font-medium ${allVisible ? 'bg-action/10 text-action' : 'hover:bg-muted'}`} onClick={() => setVisibleKeys((current) => {
                 const required = new Set<string>(REQUIRED_COLUMNS);
                 const groupKeys = new Set(groupColumns.map((column) => column.key));
                 return allVisible ? current.filter((key) => !groupKeys.has(key) || required.has(key)) : [...new Set([...current, ...groupKeys])];
@@ -608,7 +608,7 @@ function defaultWidth(column?: DisplayColumn): number {
 
 export function ColumnChooser({ columns, visibleKeys, onChange, onClose, label = 'Manage Spend Profile columns' }: { columns: DisplayColumn[]; visibleKeys: string[]; onChange: (keys: string[]) => void; onClose: () => void; label?: string }) {
   return <div className="absolute right-0 top-9 z-50 max-h-80 w-72 overflow-auto rounded-md border bg-card p-2 shadow-lg" role="dialog" aria-label={label}>
-    <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold">Visible columns</span><button type="button" className="text-xs text-primary" onClick={onClose}>Done</button></div>
+    <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold">Visible columns</span><button type="button" className="text-xs text-action" onClick={onClose}>Done</button></div>
     <div className="space-y-1">{columns.map((column) => <label key={column.key} className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-accent/50">
       <input aria-label={column.label} type="checkbox" checked={visibleKeys.includes(column.key)} disabled={column.required} onChange={(event) => onChange(event.target.checked ? [...visibleKeys, column.key] : visibleKeys.filter((key) => key !== column.key))} />
       <span className="min-w-0 flex-1 truncate">{column.label}</span>{column.required ? <span className="text-[10px] text-primary">Always visible</span> : <span className="text-[10px] text-muted-foreground">{column.group}</span>}
@@ -625,8 +625,8 @@ export function FilterGroupEditor({ root, group, fields, depth, onChange, onSear
       <select aria-label={`Logic for filter group ${group.id}`} value={group.logic} onChange={(event) => updateThis((current) => ({ ...current, logic: event.target.value as 'and' | 'or' }))} className="h-7 rounded-md border bg-background px-2 text-xs">
         <option value="and">ALL (AND)</option><option value="or">ANY (OR)</option>
       </select>
-      <button type="button" className="text-[11px] font-medium text-primary hover:underline" onClick={() => updateThis((current) => ({ ...current, items: [...current.items, newCondition(firstField)] }))}>Add condition</button>
-      {depth < 3 ? <button type="button" className="text-[11px] font-medium text-primary hover:underline" onClick={() => updateThis((current) => ({ ...current, items: [...current.items, newGroup(firstField)] }))}>Add group</button> : null}
+      <button type="button" className="text-[11px] font-medium text-action hover:underline" onClick={() => updateThis((current) => ({ ...current, items: [...current.items, newCondition(firstField)] }))}>Add condition</button>
+      {depth < 3 ? <button type="button" className="text-[11px] font-medium text-action hover:underline" onClick={() => updateThis((current) => ({ ...current, items: [...current.items, newGroup(firstField)] }))}>Add group</button> : null}
       {depth === 0 && onSearch ? <Button type="button" size="sm" variant="outline" className="ml-2" disabled={searchDisabled} onClick={onSearch} aria-label="Search filters">Search</Button> : null}
       {depth ? <button type="button" className="text-[11px] text-destructive hover:underline" onClick={() => onChange(removeItem(root, group.id))}>Remove group</button> : null}
     </div>

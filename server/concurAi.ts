@@ -349,7 +349,7 @@ export function handleGetReceiptPage(res: ServerResponse, entityId: string, repo
     if (parsed.kind !== 'images') return sendJson(res, 415, { error: 'This receipt PDF has no page image' });
     const requested = parsed.pages.find((entry) => entry.index === page);
     if (!requested) return sendJson(res, 404, { error: `Page ${page} does not exist (the file has ${parsed.pages.length} image pages)` });
-    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': requested.contentType, 'Cache-Control': 'no-store' });
     res.end(requested.bytes);
   } catch (error) {
     sendError(res, error);

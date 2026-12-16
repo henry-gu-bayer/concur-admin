@@ -84,3 +84,24 @@ export async function deleteAllReportResults(): Promise<number> {
 export async function deleteSelectedReportResults(reportIds: string[]): Promise<string[]> {
   return (await request<{ deleted: string[] }>('/reports/delete', 'POST', { reportIds })).deleted;
 }
+
+/**
+ * Download a stored receipt for inline preview. Browser `<object>` / `<img>`
+ * tags cannot send `X-Concur-Entity`, so the entry view fetches the bytes here
+ * and renders a blob URL — the same pattern Expense Reports uses for Image v1.
+ */
+export async function fetchReportBatchReceiptFile(
+  reportId: string,
+  fileName: string,
+): Promise<{ blob: Blob; contentType: string; fileName: string }> {
+  const response = await fetch(
+    `${BASE}/reports/${encodeURIComponent(reportId)}/files/${encodeURIComponent(fileName)}`,
+    { method: 'GET', headers: entityRequestHeaders(), cache: 'no-store' },
+  );
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(payload?.error ?? `Could not load the receipt: HTTP ${response.status}`);
+  }
+  const contentType = response.headers.get('Content-Type') || 'application/pdf';
+  return { blob: await response.blob(), contentType, fileName };
+}

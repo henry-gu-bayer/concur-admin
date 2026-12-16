@@ -70,7 +70,7 @@ export function ReportFormFieldsModal({ report, entityId, onClose }: { report: E
                 <tr className={`border-t border-border align-top ${isExpanded ? 'bg-primary/5' : 'hover:bg-muted/30'}`}>
                   <td className="p-2">{extra.length > 0 && <button type="button" aria-label={`Attributes for ${name}`} aria-expanded={isExpanded} aria-controls={isExpanded ? detailId : undefined}
                     onClick={() => setExpanded(current => { const next = new Set(current); if (next.has(index)) next.delete(index); else next.add(index); return next; })}
-                    className="rounded p-1.5 text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><CaretRightIcon size={16} className={isExpanded ? 'rotate-90' : ''} /></button>}</td>
+                    className="rounded p-1.5 text-action hover:bg-action/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><CaretRightIcon size={16} className={isExpanded ? 'rotate-90' : ''} /></button>}</td>
                   <td className="py-3 text-xs tabular-nums">{display(field.fieldSequence)}</td>
                   <td className="break-words p-3"><span className="font-medium">{name}</span>{field.fieldId != null && <span className="mt-0.5 block break-all font-mono text-xs text-muted-foreground">{display(field.fieldId)}</span>}</td>
                   {['controlType', 'dataType', 'fieldAccess', 'isRequired', 'maximumLength'].map(key => <td key={key} className="break-words p-3 text-xs">{display(field[key])}</td>)}

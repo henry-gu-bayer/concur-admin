@@ -1783,7 +1783,7 @@ export interface AiStatus {
   baseUrl?: string;
   defaultModel?: string;
   imageModel?: string;
-  /** Pages per receipt sent to the vision model (MGA_RECEIPT_PAGES). */
+  /** Pages per receipt sent to the vision model (MGA_RECEIPT_PAGES, default 8). */
   receiptPages?: number;
   error?: string;
 }

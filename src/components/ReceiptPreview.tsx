@@ -35,13 +35,13 @@ export function ReceiptPdfPreview({ reportId, expenseId, fileName, height = 'max
         >
           <p className="p-4 text-xs text-muted-foreground">
             This browser cannot display the PDF inline.{' '}
-            <a className="text-primary hover:underline" href={url} target="_blank" rel="noreferrer">Open the receipt</a>
+            <a className="text-action hover:underline" href={url} target="_blank" rel="noreferrer">Open the receipt</a>
           </p>
         </object>
       </div>
       <div className="flex items-center justify-between text-[11px] text-muted-foreground">
         <span className="truncate font-mono">{fileName}</span>
-        <a className="shrink-0 text-primary hover:underline" href={url} target="_blank" rel="noreferrer">Open in new tab</a>
+        <a className="shrink-0 text-action hover:underline" href={url} target="_blank" rel="noreferrer">Open in new tab</a>
       </div>
     </div>
   );

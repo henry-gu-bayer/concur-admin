@@ -88,7 +88,7 @@ describe('App navigation', () => {
     activeEntity.id = 'us-production';
     render(<App />);
 
-    expect(workspaceFrame()).not.toHaveAttribute('data-environment');
+    expect(workspaceFrame()).toHaveAttribute('data-environment', 'production');
     expect(workspaceFrame()).toHaveClass('border-4', 'border-transparent');
     expect(workspaceFrame()).not.toHaveClass('border-uat');
   });

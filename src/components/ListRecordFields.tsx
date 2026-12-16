@@ -95,7 +95,7 @@ export function ListMetadataComparison({ v4, v3 }: { v4: Record<string, unknown>
         ))}
       </tbody>
     </table></div>
-    {rows.length > 5 ? <button type="button" className="mt-2 text-xs text-primary hover:underline" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? 'Show fewer list fields' : `Show all list fields (${rows.length})`}</button> : null}
+    {rows.length > 5 ? <button type="button" className="mt-2 text-xs text-action hover:underline" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? 'Show fewer list fields' : `Show all list fields (${rows.length})`}</button> : null}
   </>;
 }
 

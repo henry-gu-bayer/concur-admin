@@ -35,8 +35,11 @@ describe('ApiLogsView', () => {
     render(<ApiLogsView />);
 
     await waitFor(() => expect(screen.getByRole('button', { name: /expensegroups/i })).toBeInTheDocument());
+    expect(getLogFiles).toHaveBeenCalledWith('concur');
+    expect(getLogEntries).toHaveBeenCalledWith('api.log', 'concur');
     expect(screen.getByText('184ms')).toBeInTheDocument();
     expect(screen.getAllByText('info')).toHaveLength(2);
+    expect(screen.getByLabelText('Select log source')).toHaveValue('concur');
     expect(screen.getByLabelText('Filter by level')).toHaveValue('all');
     expect(screen.getByLabelText('Filter by status')).toHaveValue('all');
     expect(screen.getByLabelText('Select log file')).toHaveValue('api.log');
@@ -75,6 +78,35 @@ describe('ApiLogsView', () => {
     expect(formatUnixTimeUtc(1767225600)).toBe('2026-01-01 00:00:00 UTC');
     expect(formatUnixTimeUtc(1767225600000)).toBe('2026-01-01 00:00:00 UTC');
     expect(formatUnixTimeUtc('nope')).toBeNull();
+  });
+
+  it('switches to the AI (MGA) log source', async () => {
+    const user = userEvent.setup();
+    render(<ApiLogsView />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /expensegroups/i })).toBeInTheDocument());
+
+    getLogFiles.mockClear();
+    getLogEntries.mockClear();
+    getLogFiles.mockResolvedValue([{ name: 'api.log', size: 64, modifiedAt: '2026-08-05T10:00:00.000Z' }]);
+    getLogEntries.mockResolvedValue([
+      {
+        requestDateTime: '2026-08-05T10:00:00.000Z',
+        method: 'POST',
+        url: 'https://chat.example.test/api/v2/chat/completions',
+        requestParams: '2 message(s), 100 chars, 3 image(s)',
+        level: 'info',
+        responseStatus: 200,
+        responseTimeMs: 92000,
+        responseBody: '[receipt-extract] response 12 chars',
+      },
+    ]);
+
+    await user.selectOptions(screen.getByLabelText('Select log source'), 'ai');
+    await waitFor(() => expect(getLogFiles).toHaveBeenCalledWith('ai'));
+    expect(getLogEntries).toHaveBeenCalledWith('api.log', 'ai');
+    expect(await screen.findByRole('button', { name: /chat\/completions/i })).toBeInTheDocument();
+    expect(screen.getByText(/logs\/ai/)).toBeInTheDocument();
+    expect(screen.getByText(/3 image\(s\)/)).toBeInTheDocument();
   });
 
   it('filters log rows by their persisted severity', async () => {

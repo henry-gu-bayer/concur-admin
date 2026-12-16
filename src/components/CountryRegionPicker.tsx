@@ -80,5 +80,5 @@ export function CountryRegionPicker({
 }
 
 function CountryOptionRow({ code, name, selected, onSelect }: CountryOption & { selected: boolean; onSelect: () => void }) {
-  return <button type="button" role="option" aria-selected={selected} onClick={onSelect} className={`grid w-full grid-cols-[2.5rem_minmax(0,1fr)] items-center px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none motion-reduce:transition-none ${selected ? 'bg-primary/10 text-primary' : 'text-foreground'}`}><span className="font-mono text-xs font-semibold">{code}</span><span className="break-words">{name}</span></button>;
+  return <button type="button" role="option" aria-selected={selected} onClick={onSelect} className={`grid w-full grid-cols-[2.5rem_minmax(0,1fr)] items-center px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none motion-reduce:transition-none ${selected ? 'bg-action/10 text-action' : 'text-foreground'}`}><span className="font-mono text-xs font-semibold">{code}</span><span className="break-words">{name}</span></button>;
 }

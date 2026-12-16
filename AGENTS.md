@@ -91,7 +91,7 @@ Concur credentials with `VITE_` (that would leak them into the browser bundle).
   "not configured" but doesn't block other entities.
 - `DATA_DIR` (default `data`), `LOG_DIR` (default `logs`), `LOG_LEVEL` (`debug|info|warn|error|silent`).
 - `MGA_BASE_URL`, `MGA_ACCESS_TOKEN`, `MGA_DEFAULT_MODEL`, `MGA_IMAGE_MODEL`,
-  `MGA_RECEIPT_PAGES` (1–8, default 1) — myGenAssist. All are
+  `MGA_RECEIPT_PAGES` (1–8, default 8) — myGenAssist. All are
   are server-only (same rule as the Concur credentials); a missing base URL or token reports AI as
   "not configured" without blocking anything else. `MGA_BASE_URL` includes `/api/v2`.
   TLS needs the proxy CA — see "Starting the dev server (TLS for MGA)".
@@ -145,8 +145,8 @@ select the entity (default: first configured). Endpoints:
   `receipt-pages/`); `GET receipt-extract/{reportId}` polls status, `…/cancel` stops,
   `GET receipt-pages/{reportId}/{expenseId}/{page}` serves the image the model read. One page per
   receipt, ~30–75 s each, so it runs as a job rather than a request.
-  `MGA_RECEIPT_PAGES` raises the page count; pages are sent in one request so the model can
-  merge a multi-page invoice. `POST receipt-analyze` (`{ receiptBase64, context }`) analyses a
+  `MGA_RECEIPT_PAGES` caps how many pages are sent (default all up to 8); they go in one
+  request so the model can merge a multi-page invoice. `POST receipt-analyze` (`{ receiptBase64, context }`) analyses a
   receipt the browser already downloaded (Expense Reports), sharing the same prompt and
   normalisation via `extractReceiptDocument`; nothing is stored for that path.
 - `POST /api/local/sae/check` — validates a local SAE extract file, or every `.txt` in a folder

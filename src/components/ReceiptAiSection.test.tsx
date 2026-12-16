@@ -67,8 +67,16 @@ describe('ReceiptAiSection', () => {
     expect(screen.getByText('900.00 CNY')).toBeInTheDocument();
     expect(screen.getByText('Room')).toBeInTheDocument();
     expect(screen.getByText('Minor: no stamp')).toBeInTheDocument();
-    expect(screen.getByText(/qwen3\.8-max · page 1 \/ 3/)).toBeInTheDocument();
+    expect(screen.getByText(/qwen3\.8-max · 1 page of 3/)).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Receipt page 1 for expense E1' })).toHaveAttribute('src', '/api/local/ai/receipt-pages/R1/E1/1');
+  });
+
+  it('shows every page the model was sent after a multi-page extraction', () => {
+    renderSection({ item: extracted({ pages: [1, 2], totalPages: 2 }) });
+    expect(screen.getByText(/qwen3\.8-max · 2 pages of 2/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Receipt page 1 for expense E1' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Receipt page 2 for expense E1' })).toBeInTheDocument();
+    expect(screen.getByText(/Pages 1, 2 sent to the model/)).toBeInTheDocument();
   });
 
   it('opens the raw OCR text', async () => {

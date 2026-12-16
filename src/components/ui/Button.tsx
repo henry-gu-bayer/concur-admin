@@ -10,10 +10,12 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantCls: Record<Variant, string> = {
+  // Important CTAs stay enterprise blue with white label, regardless of
+  // environment. Outline/ghost labels use --action so UAT reads magenta.
   primary: 'bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/80 shadow-sm',
   secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80 active:bg-secondary/70',
-  outline: 'border border-input bg-card hover:bg-accent hover:text-accent-foreground active:bg-accent/80',
-  ghost: 'hover:bg-accent hover:text-accent-foreground active:bg-accent/80',
+  outline: 'border border-input bg-card text-action hover:bg-action/5 hover:text-action active:bg-action/10',
+  ghost: 'text-action hover:bg-action/5 hover:text-action active:bg-action/10',
   destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90 active:bg-destructive/80 shadow-sm',
 };
 

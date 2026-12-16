@@ -1,7 +1,7 @@
 import { ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CaretRightIcon } from './ui/icons';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
-import { ApiLogEntry, ApiLogFile, getLogEntries, getLogFiles } from '../api/apiLogsApi';
+import { ApiLogEntry, ApiLogFile, ApiLogSource, getLogEntries, getLogFiles } from '../api/apiLogsApi';
 import { WorkspaceVisible } from '../state/workspaceVisibility';
 import { Button } from './ui/Button';
 import { Input, Select } from './ui/Input';
@@ -146,6 +146,7 @@ export function formatLogDateTime(value?: string): string {
 
 export function ApiLogsView() {
   const visible = useContext(WorkspaceVisible);
+  const [source, setSource] = useState<ApiLogSource>('concur');
   const [files, setFiles] = useState<ApiLogFile[]>([]);
   const [file, setFile] = useState('');
   const [entries, setEntries] = useState<ApiLogEntry[]>([]);
@@ -158,22 +159,28 @@ export function ApiLogsView() {
   const [paneWidth, setPaneWidth] = useState(47);
   const loadingRef = useRef(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
 
-  const load = async (requestedFile?: string) => {
+  const load = async (requestedFile?: string, nextSource: ApiLogSource = sourceRef.current) => {
     loadingRef.current = true;
     setLoading(true);
     setError(null);
     try {
-      const available = await getLogFiles();
+      const available = await getLogFiles(nextSource);
       setFiles(available);
       const preferredFile = requestedFile ?? file;
       const nextFile = available.find(({ name }) => name === preferredFile)?.name ?? available[0]?.name ?? '';
       setFile(nextFile);
-      const nextEntries = nextFile ? await getLogEntries(nextFile) : [];
+      const nextEntries = nextFile ? await getLogEntries(nextFile, nextSource) : [];
       setEntries(nextEntries);
       setSelected(nextEntries[0] ?? null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+      setFiles([]);
+      setFile('');
+      setEntries([]);
+      setSelected(null);
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -183,7 +190,7 @@ export function ApiLogsView() {
   useEffect(() => {
     // Leaving this view may generate new log entries. Reload on return unless
     // an earlier load is still running.
-    if (visible && !loadingRef.current) void load();
+    if (visible && !loadingRef.current) void load(undefined, sourceRef.current);
   }, [visible]);
 
   const filtered = useMemo(() => {
@@ -216,6 +223,20 @@ export function ApiLogsView() {
   return (
     <div>
       <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
+        <Select
+          value={source}
+          onChange={(event) => {
+            const nextSource = event.target.value === 'ai' ? 'ai' : 'concur';
+            setSource(nextSource);
+            setFile('');
+            void load(undefined, nextSource);
+          }}
+          aria-label="Select log source"
+          className="!h-9 !w-auto min-w-28 text-xs"
+        >
+          <option value="concur">Concur</option>
+          <option value="ai">AI (MGA)</option>
+        </Select>
         <Input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Filter API logs" placeholder="Filter URL, method, status, or correlation ID" className="!h-9 min-w-0 text-xs sm:w-0 sm:min-w-56 sm:flex-1" />
         <Select value={level} onChange={(event) => setLevel(event.target.value)} aria-label="Filter by level" className="!h-9 !w-auto min-w-24 text-xs">
           <option value="all">All levels</option>
@@ -230,6 +251,11 @@ export function ApiLogsView() {
         </Select>
         <Button type="button" variant="outline" size="sm" className="!h-9" loading={loading} onClick={() => void load()}>Refresh</Button>
       </div>
+      {source === 'ai' && (
+        <p className="mb-3 text-[11px] text-muted-foreground">
+          AI calls are logged under <span className="font-mono">logs/ai</span>. Prompt and completion text are omitted; tokens stay masked.
+        </p>
+      )}
 
       {error && <p role="alert" className="mb-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
       <div
@@ -241,7 +267,7 @@ export function ApiLogsView() {
           <div className={`${logColumns} sticky top-0 border-b bg-muted py-2 text-xs font-medium text-muted-foreground`}>
             <span>Time</span><span>Verb</span><span>Endpoint</span><span>Level</span><span className="text-right">Code</span><span className="text-right">Duration</span>
           </div>
-          <div role="table" aria-label="Concur API logs">
+          <div role="table" aria-label={source === 'ai' ? 'AI API logs' : 'Concur API logs'}>
             {filtered.map((entry, index) => (
               <button key={`${entry.requestDateTime}-${index}`} type="button" onClick={() => setSelected(entry)} aria-pressed={selected === entry} className={`${logColumns} w-full border-b py-2 text-left text-xs leading-tight last:border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === entry ? 'bg-primary/5 shadow-[inset_2px_0_0_hsl(var(--primary))]' : 'hover:bg-accent/30'}`}>
                 <span className="text-[11px] tabular-nums text-muted-foreground">{formatLogDateTime(entry.requestDateTime)}</span>

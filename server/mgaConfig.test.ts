@@ -23,12 +23,12 @@ describe('readMgaConfig', () => {
         accessToken: 't',
         defaultModel: 'deepseek-v4-flash-0731',
         imageModel: 'qwen3.8-max',
-        receiptPages: 1,
+        receiptPages: 8,
       });
   });
 
-  it('defaults to one receipt page and reads MGA_RECEIPT_PAGES', () => {
-    expect(readMgaConfig(BASE)?.receiptPages).toBe(1);
+  it('defaults to every extractable page and reads MGA_RECEIPT_PAGES', () => {
+    expect(readMgaConfig(BASE)?.receiptPages).toBe(8);
     expect(readMgaConfig({ ...BASE, MGA_RECEIPT_PAGES: '3' })?.receiptPages).toBe(3);
     for (const bad of ['0', '9', 'abc', '1.5']) {
       expect(() => readMgaConfig({ ...BASE, MGA_RECEIPT_PAGES: bad })).toThrow(/MGA_RECEIPT_PAGES/);
@@ -49,7 +49,7 @@ describe('readMgaConfig', () => {
   it('never exposes the token in the status description', () => {
     const config = readMgaConfig(BASE)!;
     const status = describeMgaConfig(config);
-    expect(status).toMatchObject({ configured: true, defaultModel: 'deepseek-v4-flash-0731', imageModel: 'qwen3.8-max', receiptPages: 1 });
+    expect(status).toMatchObject({ configured: true, defaultModel: 'deepseek-v4-flash-0731', imageModel: 'qwen3.8-max', receiptPages: 8 });
     expect(JSON.stringify(status)).not.toContain('token-value');
     expect(describeMgaConfig(null)).toEqual({ configured: false });
   });

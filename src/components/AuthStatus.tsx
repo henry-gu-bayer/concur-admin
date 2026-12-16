@@ -21,7 +21,7 @@ export function AuthStatus() {
         <button
           onClick={() => void retryAuth()}
           title={error ?? 'Retry authentication'}
-          className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+          className="text-xs font-medium text-action hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
         >
           Retry
         </button>

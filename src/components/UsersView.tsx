@@ -396,7 +396,7 @@ export function UsersView() {
                               onClick={(event) => { event.stopPropagation(); void showProfile(user); }}
                               disabled={loadingThisProfile}
                               aria-label={`View profile for ${user.userName}`}
-                              className="rounded-sm text-left font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+                              className="rounded-sm text-left font-medium text-action underline decoration-action/40 underline-offset-2 transition-colors hover:text-action/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
                             >
                               {user.userName}
                             </button>
@@ -784,7 +784,7 @@ function ActiveUsersWorkspace({
         <div className="mt-2 flex items-center gap-3 border-t pt-2 text-[11px] text-muted-foreground">
           <span className="min-w-0 flex-1 truncate font-mono">{filterExpression(cleanFilters(filters)) || 'Add conditions to filter any available User Profile field.'}</span>
           <span>{conditionCount} condition{conditionCount === 1 ? '' : 's'} · {groupCount} group{groupCount === 1 ? '' : 's'} · {total.toLocaleString()} matches</span>
-          {filters.items.length ? <button type="button" className="font-medium text-primary hover:underline" onClick={() => { setFilters(emptyFilters()); setAppliedFilters(emptyFilters()); }}>Clear all</button> : null}
+          {filters.items.length ? <button type="button" className="font-medium text-action hover:underline" onClick={() => { setFilters(emptyFilters()); setAppliedFilters(emptyFilters()); }}>Clear all</button> : null}
         </div>
       </div>
       {progress && progress.state !== 'idle' && progress.state !== 'complete' && <ActiveUsersProgressPanel progress={progress} />}
@@ -809,7 +809,7 @@ function ActiveUsersWorkspace({
           {(['identity', 'enterprise'] as const).map((group) => {
             const groupColumns = ACTIVE_USER_COLUMNS.filter((column) => column.group === group);
             const allVisible = groupColumns.every((column) => visibleKeys.includes(column.key));
-            return <button key={group} type="button" className={`rounded px-1.5 py-0.5 font-medium ${allVisible ? 'bg-primary/10 text-primary' : 'hover:bg-muted'}`} onClick={() => setVisibleKeys((current) => {
+            return <button key={group} type="button" className={`rounded px-1.5 py-0.5 font-medium ${allVisible ? 'bg-action/10 text-action' : 'hover:bg-muted'}`} onClick={() => setVisibleKeys((current) => {
               const keys = new Set(groupColumns.map((column) => column.key));
               return allVisible ? current.filter((key) => !keys.has(key) || ACTIVE_REQUIRED_COLUMNS.includes(key)) : [...new Set([...current, ...keys])];
             })}>{group === 'identity' ? 'Identity' : 'Enterprise'} {activeColumns.filter((column) => column.group === group).length}</button>;
@@ -955,7 +955,7 @@ function SnapshotProfilePanel({ user }: { user: IdentityUserSummary | null }) {
 }
 
 function SortMark({ active, direction }: { active: boolean; direction: 1 | -1 }) {
-  return <span aria-hidden="true" className={active ? 'text-primary' : 'text-muted-foreground/50'}>{active ? (direction === 1 ? '↑' : '↓') : '↕'}</span>;
+  return <span aria-hidden="true" className={active ? 'text-action' : 'text-muted-foreground/50'}>{active ? (direction === 1 ? '↑' : '↓') : '↕'}</span>;
 }
 
 function formatSnapshotDate(value: string): string {

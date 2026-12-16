@@ -315,7 +315,7 @@ function LocalityScopeControl({ active, onChange }: { active: LocalitiesTab; onC
             aria-label={tab.label}
             aria-selected={selected}
             onClick={() => onChange(tab.id as LocalitiesTab)}
-            className={`whitespace-nowrap rounded px-2 py-1 text-xs font-medium transition-colors motion-reduce:transition-none sm:px-3 sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-card text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+            className={`whitespace-nowrap rounded px-2 py-1 text-xs font-medium transition-colors motion-reduce:transition-none sm:px-3 sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-card text-action' : 'text-muted-foreground hover:text-foreground'}`}
           >
             {tab.shortLabel}
           </button>
@@ -460,12 +460,12 @@ function CountriesTab({
                 {sortedRows.map((country) => (
                   <tr key={country.code} className="border-b last:border-0 hover:bg-accent/40">
                     <td className="px-3 py-2 font-mono text-xs text-foreground">
-                      <button type="button" aria-label={`View country/region ${country.code} by code`} onClick={() => onOpenCountry(country)} className="rounded-sm text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <button type="button" aria-label={`View country/region ${country.code} by code`} onClick={() => onOpenCountry(country)} className="rounded-sm text-left hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {country.code}
                       </button>
                     </td>
                     <td className="px-3 py-2 text-xs font-medium text-foreground">
-                      <button type="button" aria-label={`View country/region ${country.code} by name`} onClick={() => onOpenCountry(country)} className="rounded-sm text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <button type="button" aria-label={`View country/region ${country.code} by name`} onClick={() => onOpenCountry(country)} className="rounded-sm text-left hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {displayName(country.names)}
                       </button>
                     </td>
@@ -593,12 +593,12 @@ function SubdivisionsTab({
                 {sortedRows.map((sub) => (
                   <tr key={sub.code} className="border-b last:border-0 hover:bg-accent/40">
                     <td className="px-3 py-2 font-mono text-xs text-foreground">
-                      <button type="button" aria-label={`View subdivision ${sub.code} by code`} onClick={() => onOpenSubdivision(sub)} className="rounded-sm text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <button type="button" aria-label={`View subdivision ${sub.code} by code`} onClick={() => onOpenSubdivision(sub)} className="rounded-sm text-left hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {sub.code}
                       </button>
                     </td>
                     <td className="px-3 py-2 text-xs font-medium text-foreground">
-                      <button type="button" aria-label={`View subdivision ${sub.code} by name`} onClick={() => onOpenSubdivision(sub)} className="rounded-sm text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <button type="button" aria-label={`View subdivision ${sub.code} by name`} onClick={() => onOpenSubdivision(sub)} className="rounded-sm text-left hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {displayName(sub.names)}
                       </button>
                     </td>
@@ -745,7 +745,7 @@ function LocationsTab({
                 {sortedRows.map((loc) => (
                   <tr key={loc.id ?? loc.code ?? displayName(loc.names)} className={`border-b last:border-0 hover:bg-accent/40 ${selected === loc ? 'bg-primary/5' : ''}`}>
                     <td className="px-3 py-2 text-xs font-medium text-foreground">
-                      <button type="button" aria-pressed={selected === loc} className="rounded-sm text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onSelect(loc)}>
+                      <button type="button" aria-pressed={selected === loc} className="rounded-sm text-left hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onSelect(loc)}>
                         {displayName(loc.names)}
                       </button>
                     </td>
@@ -919,7 +919,7 @@ function StatusBadge({ active }: { active?: boolean }) {
 
 function LinkButton({ label, children, onClick }: { label: string; children: ReactNode; onClick: () => void }) {
   return (
-    <button type="button" aria-label={label} onClick={onClick} className="rounded-sm font-mono text-xs text-primary underline decoration-primary/40 underline-offset-2 hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <button type="button" aria-label={label} onClick={onClick} className="rounded-sm font-mono text-xs text-action underline decoration-action/40 underline-offset-2 hover:text-action/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {children}
     </button>
   );

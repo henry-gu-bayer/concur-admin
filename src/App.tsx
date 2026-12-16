@@ -113,7 +113,7 @@ export default function App() {
         real border rather than an overlay, so it never covers scrollbars or
         click targets. */}
     <div
-      data-environment={uat ? 'uat' : undefined}
+      data-environment={uat ? 'uat' : 'production'}
       className={`flex h-screen overflow-hidden border-4 transition-colors duration-fast motion-reduce:transition-none ${uat ? 'border-uat' : 'border-transparent'}`}
     >
       {/* ── Category sidebar (navigation only) ───────────── */}

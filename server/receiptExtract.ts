@@ -93,8 +93,15 @@ function writeExtractions(entityId: string, file: ReceiptExtractionFile): void {
   writeJsonSnapshot(extractionPath(entityId, file.reportId), file, true);
 }
 
-export function receiptPagePath(entityId: string, reportId: string, expenseId: string, page: number): string {
-  return join(reportFilePath(entityId, reportId, ''), RECEIPT_PAGES_DIR, `${safeId(expenseId)}-p${page}.jpg`);
+export function receiptPagePath(
+  entityId: string,
+  reportId: string,
+  expenseId: string,
+  page: number,
+  contentType: 'image/jpeg' | 'image/png' = 'image/jpeg',
+): string {
+  const extension = contentType === 'image/png' ? 'png' : 'jpg';
+  return join(reportFilePath(entityId, reportId, ''), RECEIPT_PAGES_DIR, `${safeId(expenseId)}-p${page}.${extension}`);
 }
 
 /** Expense IDs come from Concur; keep them usable as one path segment. */
@@ -102,17 +109,26 @@ function safeId(value: string): string {
   return value.replace(/[^A-Za-z0-9$._-]/g, '_').slice(0, 120) || 'expense';
 }
 
-function savePages(entityId: string, reportId: string, expenseId: string, pages: Array<{ index: number; bytes: Buffer }>): number[] {
+function savePages(
+  entityId: string,
+  reportId: string,
+  expenseId: string,
+  pages: Array<{ index: number; contentType: 'image/jpeg' | 'image/png'; bytes: Buffer }>,
+): number[] {
   const directory = join(reportFilePath(entityId, reportId, ''), RECEIPT_PAGES_DIR);
   mkdirSync(directory, { recursive: true });
-  for (const page of pages) writeFileSync(receiptPagePath(entityId, reportId, expenseId, page.index), page.bytes);
+  for (const page of pages) {
+    writeFileSync(receiptPagePath(entityId, reportId, expenseId, page.index, page.contentType), page.bytes);
+  }
   return pages.map((page) => page.index);
 }
 
 /** Drop page images for an expense that is being re-extracted or removed. */
 function clearPages(entityId: string, reportId: string, expenseId: string, count = MAX_PAGES): void {
   for (let page = 1; page <= count; page += 1) {
-    try { rmSync(receiptPagePath(entityId, reportId, expenseId, page), { force: true }); } catch { /* already gone */ }
+    for (const contentType of ['image/jpeg', 'image/png'] as const) {
+      try { rmSync(receiptPagePath(entityId, reportId, expenseId, page, contentType), { force: true }); } catch { /* already gone */ }
+    }
   }
 }
 
@@ -120,9 +136,9 @@ function clearPages(entityId: string, reportId: string, expenseId: string, count
 
 const RECEIPT_SYSTEM = [
   'You are a receipt analyst for a SAP Concur expense administrator.',
-  'Read the attached document image and return JSON only, with this shape:',
+  'Read the attached document image(s) and return JSON only, with this shape:',
   '{',
-  '  "documentType": string,        // e.g. "VAT invoice", "receipt", "hotel folio", "e-commerce printout", "boarding pass"',
+  '  "documentType": string,        // primary page type, e.g. "VAT invoice", "receipt", "hotel folio", "e-commerce printout", "boarding pass", "credit card slip"',
   '  "language": string,',
   '  "supplier": string,            // seller / merchant name as printed',
   '  "supplierTaxId": string,',
@@ -131,15 +147,18 @@ const RECEIPT_SYSTEM = [
   '  "transactionAmount": string,   // total actually paid, digits only',
   '  "currency": string,            // ISO code when inferable',
   '  "taxAmount": string,',
-  '  "invoiceType": string,         // e.g. "VAT invoice", "e-invoice", "receipt", "unknown"',
+  '  "invoiceType": string,         // e.g. "VAT invoice", "e-invoice", "receipt", "credit card slip", "unknown"',
   '  "lineItems": [{"description": string, "quantity": string, "unitPrice": string, "amount": string}],',
-  '  "supportingDocumentType": string,  // what this document is as a supporting document',
-  '  "supportingDocumentNote": string,  // one or two sentences: does it look acceptable, and why',
+  '  "supportingDocumentType": string,  // what this packet is as supporting evidence (may name multiple page types)',
+  '  "supportingDocumentNote": string,  // MUST list every attached page, e.g. "Page 1: VAT invoice; Page 2: credit card slip. Acceptable because…"',
   '  "matchesExpense": "yes" | "no" | "unclear",',
   '  "issues": string[],',
-  '  "rawText": string              // all visible text, line breaks preserved, max 1500 chars',
+  '  "rawText": string              // visible text from every page, line breaks preserved, max 4000 chars',
   '}',
   'Rules: use "" for anything not visible; never invent values.',
+  'You MUST account for every attached page image — do not ignore later pages.',
+  'Credit card slips, merchant copies, payment stubs, and tips pages are part of the document: name them in supportingDocumentNote and pull any visible merchant/date/amount into the fields or issues.',
+  'When pages disagree (e.g. invoice total vs card slip), prefer the invoice for transactionAmount and list the difference in issues.',
   'Compare the document with the expense record given in the user message and explain any mismatch in issues.',
 ].join('\n');
 
@@ -302,7 +321,7 @@ export async function extractReceiptDocument(
   fields: ReceiptFields;
   model: string;
   source: 'images' | 'text';
-  pages: Array<{ index: number; contentType: 'image/jpeg'; bytes: Buffer }>;
+  pages: Array<{ index: number; contentType: 'image/jpeg' | 'image/png'; bytes: Buffer }>;
   totalPages: number;
 }> {
   const parsed = extractReceiptPdf(buffer);
@@ -310,6 +329,12 @@ export async function extractReceiptDocument(
 
   if (parsed.kind === 'images') {
     const chosen = parsed.pages.slice(0, config.receiptPages);
+    const multiPageHint = chosen.length > 1
+      ? `\n\n${chosen.length} page images are attached (${parsed.totalPages} page object(s) in the PDF). `
+        + 'Read every page. In supportingDocumentNote, name each page in order '
+        + '(e.g. "Page 1: VAT invoice; Page 2: credit card slip"). '
+        + 'Do not drop credit card slips or other supporting pages when combining into one JSON result.'
+      : '';
     const { value, result: chat } = await mgaChatJson<ReceiptFields>(config, {
       feature,
       model: config.imageModel,
@@ -322,8 +347,7 @@ export async function extractReceiptDocument(
           content: [
             {
               type: 'text',
-              text: `Expense record for comparison:\n${context}`
-                + (chosen.length > 1 ? `\n\nThe document has ${chosen.length} pages (${parsed.totalPages} in the file). Combine them into one result for the document.` : ''),
+              text: `Expense record for comparison:\n${context}${multiPageHint}`,
             },
             ...chosen.map((page): MgaContentPart => ({
               type: 'image_url',
@@ -333,7 +357,12 @@ export async function extractReceiptDocument(
         },
       ],
     });
-    return { fields: normaliseFields(value), model: chat.model, source: 'images', pages: chosen, totalPages: parsed.totalPages };
+    const fields = normaliseFields(value);
+    if (parsed.totalPages > chosen.length) {
+      const gap = `Only ${chosen.length} of ${parsed.totalPages} PDF pages could be decoded as JPEG images for the model; remaining pages may use a non-JPEG format.`;
+      fields.issues = [...(fields.issues ?? []).filter((issue) => issue !== gap), gap];
+    }
+    return { fields, model: chat.model, source: 'images', pages: chosen, totalPages: parsed.totalPages };
   }
 
   const { value, result: chat } = await mgaChatJson<ReceiptFields>(config, {

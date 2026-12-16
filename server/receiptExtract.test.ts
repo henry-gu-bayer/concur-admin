@@ -10,7 +10,7 @@ vi.mock('./mgaClient', async (importOriginal) => ({
 }));
 
 import {
-  cancelReceiptExtraction, getReceiptExtractionStatus, receiptPagePath, readExtractions,
+  cancelReceiptExtraction, extractReceiptDocument, getReceiptExtractionStatus, receiptPagePath, readExtractions,
   startReceiptExtraction, waitForReceiptExtractionIdle,
 } from './receiptExtract';
 import { writeResult, type ReportBatchResult } from './reportBatchStore';
@@ -104,7 +104,7 @@ describe('receipt extraction job', () => {
     expect(readFileSync(page).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
     expect(getReceiptExtractionStatus('us-uat', 'R1').items.E1).toMatchObject({ pages: [1], totalPages: 2 });
 
-    // Only the first page is sent, to keep a long receipt to one model call.
+    // Configured for one page: only page 1 is sent even when the PDF has more.
     const call = mgaChatJson.mock.calls[0][1];
     const imageParts = (call.messages[1].content as Array<{ type: string }>).filter((part) => part.type === 'image_url');
     expect(imageParts).toHaveLength(1);
@@ -118,15 +118,43 @@ describe('receipt extraction job', () => {
     const call = mgaChatJson.mock.calls[0][1];
     const images = (call.messages[1].content as Array<{ type: string }>).filter((part) => part.type === 'image_url');
     expect(images).toHaveLength(2);
-    expect(String(call.messages[1].content[0].text)).toMatch(/2 pages/);
+    expect(String(call.messages[1].content[0].text)).toMatch(/2 page images/);
     expect(getReceiptExtractionStatus('us-uat', 'R1').items.E1.pages).toEqual([1, 2]);
   });
 
-  it('defaults to a single page', async () => {
+  it('honours a one-page cap when the operator lowers MGA_RECEIPT_PAGES', async () => {
     seed(report([{ id: 'E1', receipt: 'ok' }]));
     startReceiptExtraction('us-uat', config, 'R1');
     await waitForReceiptExtractionIdle('us-uat');
     expect(getReceiptExtractionStatus('us-uat', 'R1').items.E1.pages).toEqual([1]);
+  });
+
+  it('instructs the model to account for every attached page, including card slips', async () => {
+    seed(report([{ id: 'E1', receipt: 'ok' }]));
+    startReceiptExtraction('us-uat', { ...config, receiptPages: 2 }, 'R1');
+    await waitForReceiptExtractionIdle('us-uat');
+
+    const call = mgaChatJson.mock.calls[0][1];
+    expect(String(call.messages[0].content)).toMatch(/credit card/i);
+    expect(String(call.messages[0].content)).toMatch(/every page/i);
+    expect(String(call.messages[1].content[0].text)).toMatch(/Page 1:|every page|credit card/i);
+  });
+
+  it('records when the PDF has more pages than decoded JPEG images', async () => {
+    const twoPageObjectsOneJpeg = Buffer.concat([
+      Buffer.from('%PDF-1.4\n1 0 obj <</Type /Pages /Count 2>>endobj\n2 0 obj <</Type /Page /Parent 1 0 R>>endobj\n3 0 obj <</Type /Page /Parent 1 0 R>>endobj\n', 'latin1'),
+      Buffer.from(`4 0 obj <</Subtype /Image /Filter /DCTDecode /Length ${JPEG.length}>>stream\n`, 'latin1'),
+      JPEG,
+      Buffer.from('\nendstream endobj\ntrailer\n%%EOF\n', 'latin1'),
+    ]);
+    const extracted = await extractReceiptDocument(
+      { ...config, receiptPages: 8 },
+      twoPageObjectsOneJpeg,
+      'Expense type: Hotel',
+    );
+    expect(extracted.pages).toHaveLength(1);
+    expect(extracted.totalPages).toBeGreaterThanOrEqual(2);
+    expect(extracted.fields.issues?.some((issue) => /only 1 of 2|could not be decoded|non-JPEG/i.test(issue))).toBe(true);
   });
 
   it('skips expenses without a stored receipt and still records them', async () => {
