@@ -15,6 +15,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { reportFilePath } from './reportBatchStore';
+import { detectReceiptFormat, RECEIPT_MIME_BY_FORMAT } from './receiptImage';
 import { createConcurClient } from './reportBatchConcur';
 import { processReport } from './reportBatchPipeline';
 import {
@@ -318,12 +319,18 @@ export function handleGetReportBatchFile(res: ServerResponse, entityId: string, 
     if (!receipt) return sendJson(res, 404, { error: 'This receipt was not exported with this report' });
     const file = reportFilePath(entityId, reportId, receipt.fileName);
     if (!existsSync(file)) return sendJson(res, 404, { error: 'The saved receipt file is missing' });
+    const bytes = readFileSync(file);
     res.writeHead(200, {
-      'Content-Type': receipt.contentType || 'application/octet-stream',
+      // The recorded type is what the download reported; when it was missing
+      // (`application/octet-stream`), the bytes still say whether this is a PDF,
+      // a JPEG photo, or a BMP scan — the preview needs that to render inline.
+      'Content-Type': receipt.contentType && receipt.contentType !== 'application/octet-stream'
+        ? receipt.contentType
+        : RECEIPT_MIME_BY_FORMAT[detectReceiptFormat(bytes)] ?? 'application/octet-stream',
       'Content-Disposition': `inline; filename="${receipt.fileName}"`,
       'Cache-Control': 'no-store',
     });
-    res.end(readFileSync(file));
+    res.end(bytes);
   } catch (error) { sendError(res, error); }
 }
 

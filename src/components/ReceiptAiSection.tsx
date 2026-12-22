@@ -11,9 +11,10 @@ import { Modal } from './ui/Modal';
  * the document, the fields the model read, and the entry's own data sit
  * together.
  *
- * The receipt PDF is embedded (see ReceiptPdfPreview) rather than opened as a
+ * The receipt file is embedded (see ReceiptPdfPreview) rather than opened as a
  * link: a bare `application/pdf` link can download instead of display, and an
- * inline reader makes "what the model saw" comparable with the entry.
+ * inline reader makes "what the model saw" comparable with the entry. A stored
+ * receipt is not always a PDF — a phone photo is a single image page.
  */
 
 const MATCH: Record<'yes' | 'no' | 'unclear', { tone: BadgeTone; label: string }> = {
@@ -53,7 +54,7 @@ export function ReceiptAiSection({
   onStarted: (status: Awaited<ReturnType<typeof startReceiptExtraction>>) => void;
   /**
    * When false, only the extract action and AI fields are shown. Use this when
-   * the receipt PDF already has its own preview pane (Expense Reports layout).
+   * the receipt already has its own preview pane (Expense Reports layout).
    */
   showDocument?: boolean;
 }) {
@@ -128,7 +129,7 @@ export function ReceiptAiSection({
       <div className="flex flex-wrap items-center gap-2">
         {showDocument && (
           <a className="text-xs font-medium text-action hover:underline" href={`/api/local/report-batch/reports/${encodeURIComponent(reportId)}/files/${encodeURIComponent(receiptFileName)}`} target="_blank" rel="noreferrer">
-            Receipt PDF
+            Receipt file
           </a>
         )}
         {item?.state === 'ok' && match && <Badge tone={match.tone}>{match.label}</Badge>}
@@ -148,9 +149,9 @@ export function ReceiptAiSection({
       {error && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">{error}</div>}
 
       {showDocument ? (
-        // Page images decode from the stored PDF on demand. After extraction,
-        // show every page the model was sent; before that, page 1 is enough to
-        // confirm the file is readable.
+        // Page images are read from the stored receipt on demand. After
+        // extraction, show every page the model was sent; before that, page 1
+        // is enough to confirm the file is readable.
         <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-1">
             {(item?.pages.length ? item.pages : [1]).map((page) => (
@@ -158,7 +159,7 @@ export function ReceiptAiSection({
             ))}
             <p className="text-[11px] text-muted-foreground">
               {item?.pages.length
-                ? `Page${item.pages.length === 1 ? '' : 's'} ${item.pages.join(', ')} sent to the model${item.totalPages && item.totalPages > item.pages.length ? ` (${item.totalPages} in the PDF)` : ''}. `
+                ? `Page${item.pages.length === 1 ? '' : 's'} ${item.pages.join(', ')} sent to the model${item.totalPages && item.totalPages > item.pages.length ? ` (${item.totalPages} pages in the file)` : ''}. `
                 : `Preview page 1. Extract with AI reads every page (up to ${aiStatus?.receiptPages ?? 8}). `}
               <a
                 className="text-action hover:underline"
@@ -166,7 +167,7 @@ export function ReceiptAiSection({
                 target="_blank"
                 rel="noreferrer"
               >
-                Open the full PDF
+                Open the receipt file
               </a>
             </p>
           </div>

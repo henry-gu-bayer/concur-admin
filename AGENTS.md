@@ -138,13 +138,16 @@ select the entity (default: first configured). Endpoints:
   There is no report-level AI summary: the AI features are receipt checks and receipt extraction,
   both attached to individual expenses.
   `POST receipt-extract` (`{ reportId, expenseIds? }`) starts a background job that reads each
-  stored receipt PDF, extracts its page JPEG (Concur receipts embed one JPEG per page, so no PDF
-  library is needed — `server/receiptPdf.ts`), and asks the image model for supplier, tax ID,
-  invoice number/type, date, amount, tax, line items, document type, and a match verdict.
-  Results and the page images are stored in the report folder (`receipt-extractions.json`,
-  `receipt-pages/`); `GET receipt-extract/{reportId}` polls status, `…/cancel` stops,
-  `GET receipt-pages/{reportId}/{expenseId}/{page}` serves the image the model read. One page per
-  receipt, ~30–75 s each, so it runs as a job rather than a request.
+  stored receipt — a PDF, or a single image when the employee attached a phone photo — and asks
+  the image model for supplier, tax ID, invoice number/type, date, amount, tax, line items,
+  document type, and a match verdict. PDF pages are recovered by walking Image XObjects (Concur
+  receipts embed one JPEG per page, so no PDF library is needed — `server/receiptPdf.ts`);
+  `server/receiptImage.ts` identifies a file by its magic bytes and accepts JPEG, PNG, GIF, WEBP
+  and BMP (BMP is decoded to PNG), refusing TIFF/HEIC with an explanation instead of sending bytes
+  the model cannot read. Results and the page images are stored in the report folder
+  (`receipt-extractions.json`, `receipt-pages/`); `GET receipt-extract/{reportId}` polls status,
+  `…/cancel` stops, `GET receipt-pages/{reportId}/{expenseId}/{page}` serves the image the model
+  read. One page per receipt, ~30–75 s each, so it runs as a job rather than a request.
   `MGA_RECEIPT_PAGES` caps how many pages are sent (default all up to 8); they go in one
   request so the model can merge a multi-page invoice. `POST receipt-analyze` (`{ receiptBase64, context }`) analyses a
   receipt the browser already downloaded (Expense Reports), sharing the same prompt and
@@ -179,8 +182,10 @@ Key modules:
   before writing.
 - `server/concur{Lists,ListItems,ExpenseGroups,Forms,Localities,Locations}.ts` — per-domain
   fetch/paginate/persist/serve handlers.
-- `server/receipt{Pdf,Extract}.ts` — receipt PDF → page JPEG extraction (zero dependency) and the
-  background receipt-extraction job (progress, cancel, persisted results).
+- `server/receipt{Pdf,Image,Extract}.ts` — receipt file → page images (zero dependency): PDF page
+  extraction (`receiptPdf.ts`), format sniffing plus BMP→PNG decoding for photo/screenshot receipts
+  (`receiptImage.ts`), and the background receipt-extraction job (progress, cancel, persisted
+  results).
 - `server/mga{Config,Client}.ts` — MGA configuration (`MGA_*` in .env) and the OpenAI-compatible
   chat client (`x-baychatgpt-accesstoken`, `POST {base}/chat/completions`, `server/mgaClient.ts`).
 - `server/reportBatch{Concur,Store,Pipeline}.ts` — Report Batch call layer (path builders mirror

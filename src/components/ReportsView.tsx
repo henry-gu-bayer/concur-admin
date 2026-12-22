@@ -3740,7 +3740,7 @@ function ReceiptPreview({
             </p>
             <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
               {loading
-                ? 'Retrieving the receipt PDF from Concur Image v1.'
+                ? 'Retrieving the receipt from Concur Image v1.'
                 : error || 'No receipt image was returned for this expense entry.'}
             </p>
           </div>

@@ -17,7 +17,8 @@ import { join } from 'node:path';
 import { readJsonSnapshot, writeJsonSnapshot } from './snapshotFiles';
 import { MgaError, mgaChatJson, type MgaContentPart } from './mgaClient';
 import type { MgaConfig } from './mgaConfig';
-import { extractReceiptPdf, MAX_PAGES } from './receiptPdf';
+import { MAX_PAGES } from './receiptPdf';
+import { readReceiptDocument } from './receiptImage';
 import { readResult, reportFilePath, type ReportBatchResult } from './reportBatchStore';
 
 export const RECEIPT_EXTRACT_FILE = 'receipt-extractions.json';
@@ -93,14 +94,22 @@ function writeExtractions(entityId: string, file: ReceiptExtractionFile): void {
   writeJsonSnapshot(extractionPath(entityId, file.reportId), file, true);
 }
 
+/** File extension for a page image's MIME type. */
+const PAGE_EXTENSION: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+};
+
 export function receiptPagePath(
   entityId: string,
   reportId: string,
   expenseId: string,
   page: number,
-  contentType: 'image/jpeg' | 'image/png' = 'image/jpeg',
+  contentType: string = 'image/jpeg',
 ): string {
-  const extension = contentType === 'image/png' ? 'png' : 'jpg';
+  const extension = PAGE_EXTENSION[contentType] ?? 'jpg';
   return join(reportFilePath(entityId, reportId, ''), RECEIPT_PAGES_DIR, `${safeId(expenseId)}-p${page}.${extension}`);
 }
 
@@ -113,7 +122,7 @@ function savePages(
   entityId: string,
   reportId: string,
   expenseId: string,
-  pages: Array<{ index: number; contentType: 'image/jpeg' | 'image/png'; bytes: Buffer }>,
+  pages: Array<{ index: number; contentType: string; bytes: Buffer }>,
 ): number[] {
   const directory = join(reportFilePath(entityId, reportId, ''), RECEIPT_PAGES_DIR);
   mkdirSync(directory, { recursive: true });
@@ -126,7 +135,7 @@ function savePages(
 /** Drop page images for an expense that is being re-extracted or removed. */
 function clearPages(entityId: string, reportId: string, expenseId: string, count = MAX_PAGES): void {
   for (let page = 1; page <= count; page += 1) {
-    for (const contentType of ['image/jpeg', 'image/png'] as const) {
+    for (const contentType of Object.keys(PAGE_EXTENSION)) {
       try { rmSync(receiptPagePath(entityId, reportId, expenseId, page, contentType), { force: true }); } catch { /* already gone */ }
     }
   }
@@ -317,14 +326,19 @@ export async function extractReceiptDocument(
   buffer: Buffer,
   context: string,
   feature = 'receipt-extract',
+  declaredContentType?: string,
 ): Promise<{
   fields: ReceiptFields;
   model: string;
   source: 'images' | 'text';
-  pages: Array<{ index: number; contentType: 'image/jpeg' | 'image/png'; bytes: Buffer }>;
+  pages: Array<{ index: number; contentType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'; bytes: Buffer }>;
   totalPages: number;
 }> {
-  const parsed = extractReceiptPdf(buffer);
+  // A receipt is either a PDF (possibly several pages) or a single image the
+  // employee attached — a phone photo, a screenshot, or a scan. Both are read
+  // here so the live Expense Reports path and the Report Batch job behave the
+  // same way for every format Concur can return.
+  const parsed = readReceiptDocument(buffer, declaredContentType);
   if (parsed.kind === 'unsupported') throw new ReceiptExtractionError(415, parsed.reason);
 
   if (parsed.kind === 'images') {
@@ -359,7 +373,7 @@ export async function extractReceiptDocument(
     });
     const fields = normaliseFields(value);
     if (parsed.totalPages > chosen.length) {
-      const gap = `Only ${chosen.length} of ${parsed.totalPages} PDF pages could be decoded as JPEG images for the model; remaining pages may use a non-JPEG format.`;
+      const gap = `Only ${chosen.length} of ${parsed.totalPages} pages could be read as images for the model; the remaining pages use a format that could not be decoded.`;
       fields.issues = [...(fields.issues ?? []).filter((issue) => issue !== gap), gap];
     }
     return { fields, model: chat.model, source: 'images', pages: chosen, totalPages: parsed.totalPages };
@@ -398,7 +412,13 @@ async function extractOne(
   if (!existsSync(path)) return { ...base, state: 'skipped', error: 'The stored receipt file is missing.' };
 
   try {
-    const extracted = await extractReceiptDocument(config, readFileSync(path), expenseContext(result, expenseId));
+    const extracted = await extractReceiptDocument(
+      config,
+      readFileSync(path),
+      expenseContext(result, expenseId),
+      'receipt-extract',
+      item?.receipt?.state === 'ok' ? item.receipt.data.contentType : undefined,
+    );
     const pages = extracted.source === 'images'
       ? (() => { clearPages(entityId, reportId, expenseId); return savePages(entityId, reportId, expenseId, extracted.pages); })()
       : [];

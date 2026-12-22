@@ -20,7 +20,7 @@ import {
   cancelReceiptExtraction, extractReceiptDocument, getReceiptExtractionStatus, ReceiptExtractionError,
   startReceiptExtraction,
 } from './receiptExtract';
-import { extractReceiptPdf } from './receiptPdf';
+import { detectReceiptFormat, readReceiptDocument, RECEIPT_MIME_BY_FORMAT, toReceiptPage } from './receiptImage';
 
 /** Images larger than this are rejected: base64 inflates by ~4/3. */
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -65,18 +65,6 @@ function truncate(text: string, max: number): string {
 
 /* ── Receipt check ──────────────────────────────────────────────────── */
 
-const IMAGE_MIME: Record<string, string> = {
-  '.pdf': 'application/pdf',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.tif': 'image/tiff',
-  '.tiff': 'image/tiff',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-};
-
 export interface ReceiptCheck {
   documentType: string;
   merchant?: string;
@@ -109,9 +97,11 @@ export function findReceiptFile(entityId: string, reportId: string, expenseId: s
   if (!receipt || receipt.state !== 'ok') return { state: 'none' };
   const path = reportFilePath(entityId, reportId, receipt.data.fileName);
   if (!existsSync(path)) return { state: 'none' };
-  const extension = (/\.[a-z0-9]+$/i.exec(receipt.data.fileName) ?? [''])[0].toLowerCase();
-  const contentType = receipt.data.contentType || IMAGE_MIME[extension] || 'application/octet-stream';
-  return { fileName: receipt.data.fileName, contentType, bytes: readFileSync(path) };
+  const bytes = readFileSync(path);
+  // Prefer the format the bytes actually are: a `.bin` fallback (no type in the
+  // Image v1 response) would otherwise look like an unknown format to callers.
+  const contentType = receipt.data.contentType || RECEIPT_MIME_BY_FORMAT[detectReceiptFormat(bytes)] || 'application/octet-stream';
+  return { fileName: receipt.data.fileName, contentType, bytes };
 }
 
 export async function checkReceipt(config: MgaConfig, entityId: string, reportId: string, expenseId: string): Promise<ReceiptCheck & { model: string }> {
@@ -127,11 +117,11 @@ export async function checkReceipt(config: MgaConfig, entityId: string, reportId
   const file = findReceiptFile(entityId, reportId, expenseId);
   if ('state' in file) throw new AiError(404, 'No receipt image was stored for this expense.');
   if (file.bytes.length > MAX_IMAGE_BYTES) throw new AiError(413, `The receipt file is too large for AI analysis (${file.bytes.length} bytes).`);
-  if (file.contentType === 'application/pdf') {
-    throw new AiError(415, 'PDF receipts cannot be analysed by the image model yet; only image formats are supported.');
-  }
-  const extension = (/\.[a-z0-9]+$/i.exec(file.fileName) ?? [''])[0].toLowerCase();
-  if (!IMAGE_MIME[extension]) throw new AiError(415, `Unsupported receipt format: ${extension || 'unknown'}`);
+  // Identify the format from the bytes: the stored file name is
+  // `<expenseId><extension>` and falls back to `.bin` when Image v1 returned no
+  // content type, so the extension alone would reject a readable receipt.
+  const page = toReceiptPage(file.bytes, file.contentType);
+  if (page.kind === 'unsupported') throw new AiError(415, page.reason);
 
   const expense = item.expense as Json;
   const context = [
@@ -142,7 +132,7 @@ export async function checkReceipt(config: MgaConfig, entityId: string, reportId
     str(expense.vendorDescription) ? 'Vendor: redacted' : '',
   ].filter(Boolean).join('\n');
 
-  const dataUrl = `data:${file.contentType};base64,${file.bytes.toString('base64')}`;
+  const dataUrl = `data:${page.contentType};base64,${page.bytes.toString('base64')}`;
   const content: MgaContentPart[] = [
     { type: 'text', text: `Expense record:\n${context}\n\nCheck the attached receipt against this record.` },
     { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } },
@@ -254,6 +244,7 @@ export async function handleAnalyzeUploadedReceipt(req: import('node:http').Inco
     if (!config.imageModel) throw new AiError(503, 'No MGA image model is configured (MGA_IMAGE_MODEL).');
     const body = await readBody(req, MAX_ANALYZE_BODY_BYTES) as Json;
     const raw = requiredString(body, 'receiptBase64');
+    const dataUrl = /^data:([^;,]*)/i.exec(raw);
     const base64 = raw.startsWith('data:') ? raw.slice(raw.indexOf(',') + 1) : raw;
     const buffer = Buffer.from(base64, 'base64');
     if (buffer.length === 0) throw new AiError(400, 'The receipt payload is empty');
@@ -261,7 +252,9 @@ export async function handleAnalyzeUploadedReceipt(req: import('node:http').Inco
     if (buffer.length === 1 && buffer[0] === 0) throw new AiError(400, 'The receipt payload is not valid base64');
     const context = typeof body.context === 'string' ? body.context.slice(0, 2000) : 'No expense record was provided.';
     const started = Date.now();
-    const extracted = await extractReceiptDocument(config, buffer, context, 'receipt-analyze');
+    // The browser reports the blob's type in the data URL; it is only a hint,
+    // because a phone photo downloaded through Image v1 may arrive untyped.
+    const extracted = await extractReceiptDocument(config, buffer, context, 'receipt-analyze', dataUrl?.[1]);
     sendJson(res, 200, {
       analysis: {
         fields: extracted.fields,
@@ -335,7 +328,7 @@ export function handleCancelReceiptExtraction(res: ServerResponse, entityId: str
 
 /**
  * GET /api/local/ai/receipt-pages/{reportId}/{expenseId}/{page} — one page image
- * of a stored receipt, decoded from the PDF on demand.
+ * of a stored receipt, read on demand.
  *
  * Decoding here rather than only serving saved extraction pages means the UI can
  * show what the model would read before (or without) running an extraction.
@@ -345,8 +338,9 @@ export function handleGetReceiptPage(res: ServerResponse, entityId: string, repo
   try {
     const file = findReceiptFile(entityId, reportId, expenseId);
     if ('state' in file) return sendJson(res, 404, { error: 'No receipt is stored for this expense' });
-    const parsed = extractReceiptPdf(file.bytes);
-    if (parsed.kind !== 'images') return sendJson(res, 415, { error: 'This receipt PDF has no page image' });
+    const parsed = readReceiptDocument(file.bytes);
+    if (parsed.kind === 'unsupported') return sendJson(res, 415, { error: parsed.reason });
+    if (parsed.kind !== 'images') return sendJson(res, 415, { error: 'This receipt has no page image' });
     const requested = parsed.pages.find((entry) => entry.index === page);
     if (!requested) return sendJson(res, 404, { error: `Page ${page} does not exist (the file has ${parsed.pages.length} image pages)` });
     res.writeHead(200, { 'Content-Type': requested.contentType, 'Cache-Control': 'no-store' });

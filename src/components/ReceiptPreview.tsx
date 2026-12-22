@@ -56,7 +56,7 @@ function receiptFileBase(reportId: string): string {
   return `/api/local/report-batch/reports/${encodeURIComponent(reportId)}/files`;
 }
 
-/** One page of a receipt PDF, rendered as the model sees it. */
+/** One page of a stored receipt, rendered as the model sees it. */
 export function ReceiptPageImage({ reportId, expenseId, page }: { reportId: string; expenseId: string; page: number }) {
   const [failed, setFailed] = useState(false);
   return failed ? (

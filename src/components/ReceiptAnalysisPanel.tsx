@@ -89,7 +89,7 @@ export function ReceiptAnalysisPanel({ entry, expenseV4, receiptBlob }: {
         </Button>
         {match && <Badge tone={match.tone}>{match.label}</Badge>}
         <span className="text-[11px] text-muted-foreground">
-          Sends the downloaded receipt to {aiStatus.imageModel}. About a minute; the result is not stored.
+          Sends the downloaded receipt (PDF, JPEG, PNG, GIF, WEBP or BMP) to {aiStatus.imageModel}. About a minute; the result is not stored.
         </span>
       </div>
       {error && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">{error}</div>}
@@ -97,7 +97,7 @@ export function ReceiptAnalysisPanel({ entry, expenseV4, receiptBlob }: {
         <div className="space-y-1.5 rounded border bg-muted/20 px-2 py-1.5 text-xs">
           <p className="text-[10px] text-muted-foreground">
             <Badge tone="primary">AI-extracted</Badge>{' '}
-            {result?.model}{result?.source === 'images' ? ` · ${result?.pageCount} page(s) of ${result?.totalPages}` : ' · read from PDF text'}
+            {result?.model}{result?.source === 'images' ? ` · ${result?.pageCount} page(s) of ${result?.totalPages}` : ' · read from document text'}
             {result?.elapsedMs ? ` · ${Math.round(result.elapsedMs / 1000)}s` : ''}
           </p>
           <dl className="grid gap-0.5">

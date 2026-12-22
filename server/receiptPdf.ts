@@ -29,7 +29,11 @@ export const MIN_PAGE_JPEG_BYTES = MIN_PAGE_IMAGE_BYTES;
 
 export type ReceiptPageImage = {
   index: number;
-  contentType: 'image/jpeg' | 'image/png';
+  /**
+   * A raster type the vision model accepts. PDF pages decode to JPEG or PNG;
+   * a receipt that is itself an image keeps its original format.
+   */
+  contentType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
   bytes: Buffer;
 };
 
@@ -158,7 +162,7 @@ function pngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([length, typeBuf, data, crc]);
 }
 
-function encodePngRgb(width: number, height: number, rgb: Buffer): Buffer {
+export function encodePngRgb(width: number, height: number, rgb: Buffer): Buffer {
   const stride = width * 3;
   const raw = Buffer.alloc((stride + 1) * height);
   for (let y = 0; y < height; y += 1) {

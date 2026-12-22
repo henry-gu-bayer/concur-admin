@@ -31,7 +31,7 @@ function pdf(jpegs: Buffer[]): Buffer {
 
 let dataDirectory = '';
 
-function report(expenses: Array<{ id: string; receipt: 'ok' | 'none'; fileName?: string }>): ReportBatchResult {
+function report(expenses: Array<{ id: string; receipt: 'ok' | 'none'; fileName?: string; contentType?: string }>): ReportBatchResult {
   return {
     reportId: 'R1', retrievedAt: '2026-12-08T00:00:00.000Z', ownerLoginId: 'o', identityUserId: null,
     headerV3: { ID: 'R1' }, headerV4: { state: 'none' }, reportExceptions: { state: 'none' }, reportComments: { state: 'none' },
@@ -39,18 +39,19 @@ function report(expenses: Array<{ id: string; receipt: 'ok' | 'none'; fileName?:
       expense: { expenseId: entry.id, expenseTypeName: 'Hotel', transactionDate: '2026-11-02', transactionAmount: { value: 900, currencyCode: 'CNY' } },
       exceptions: { state: 'none' }, comments: { state: 'none' }, attendees: { state: 'none' },
       receipt: entry.receipt === 'ok'
-        ? { state: 'ok', data: { fileName: entry.fileName ?? `${entry.id}.pdf`, contentType: 'application/pdf', bytes: 100 } }
+        ? { state: 'ok', data: { fileName: entry.fileName ?? `${entry.id}.pdf`, contentType: entry.contentType ?? 'application/pdf', bytes: 100 } }
         : { state: 'none' },
     })),
   };
 }
 
-function seed(result: ReportBatchResult): void {
+/** Write `bytes` for every stored receipt, or a two-page PDF when none is given. */
+function seed(result: ReportBatchResult, bytes?: Buffer): void {
   writeResult('us-uat', result);
   const directory = join(dataDirectory, 'us-uat', 'reports', 'R1');
   mkdirSync(directory, { recursive: true });
   for (const item of result.expenses) {
-    if (item.receipt?.state === 'ok') writeFileSync(join(directory, item.receipt.data.fileName), pdf([JPEG, JPEG]));
+    if (item.receipt?.state === 'ok') writeFileSync(join(directory, item.receipt.data.fileName), bytes ?? pdf([JPEG, JPEG]));
   }
 }
 
@@ -155,6 +156,34 @@ describe('receipt extraction job', () => {
     expect(extracted.pages).toHaveLength(1);
     expect(extracted.totalPages).toBeGreaterThanOrEqual(2);
     expect(extracted.fields.issues?.some((issue) => /only 1 of 2|could not be decoded|non-JPEG/i.test(issue))).toBe(true);
+  });
+
+  it('extracts a photo receipt stored as one image, and saves that page', async () => {
+    const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    seed(report([{ id: 'E1', receipt: 'ok', fileName: 'E1.jpg', contentType: 'image/jpeg' }]), photo);
+    startReceiptExtraction('us-uat', config, 'R1');
+    await waitForReceiptExtractionIdle('us-uat');
+
+    const item = getReceiptExtractionStatus('us-uat', 'R1').items.E1;
+    expect(item).toMatchObject({ state: 'ok', pages: [1], totalPages: 1, source: 'images' });
+    // The page saved for the UI is the photo itself, so it renders as an image.
+    const page = receiptPagePath('us-uat', 'R1', 'E1', 1, 'image/jpeg');
+    expect(readFileSync(page)).toEqual(photo);
+    const images = (mgaChatJson.mock.calls[0][1].messages[1].content as Array<{ type: string; image_url?: { url: string } }>)
+      .filter((part) => part.type === 'image_url');
+    expect(images).toHaveLength(1);
+    expect(images[0].image_url?.url).toMatch(/^data:image\/jpeg;base64,/);
+  });
+
+  it('marks an unsupported receipt format as not extractable, with the reason', async () => {
+    seed(report([{ id: 'E1', receipt: 'ok', fileName: 'E1.tif', contentType: 'image/tiff' }]), Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08]));
+    startReceiptExtraction('us-uat', config, 'R1');
+    await waitForReceiptExtractionIdle('us-uat');
+
+    const item = getReceiptExtractionStatus('us-uat', 'R1').items.E1;
+    expect(item.state).toBe('skipped');
+    expect(item.error).toMatch(/TIFF/i);
+    expect(mgaChatJson).not.toHaveBeenCalled();
   });
 
   it('skips expenses without a stored receipt and still records them', async () => {

@@ -52,7 +52,7 @@ describe('ReceiptAiSection', () => {
     renderSection({ onStarted });
 
     // The link must use the report ID, not the expense ID (that was the 404).
-    expect(screen.getByRole('link', { name: 'Receipt PDF' })).toHaveAttribute('href', '/api/local/report-batch/reports/R1/files/E1.pdf');
+    expect(screen.getByRole('link', { name: 'Receipt file' })).toHaveAttribute('href', '/api/local/report-batch/reports/R1/files/E1.pdf');
     await user.click(screen.getByRole('button', { name: 'Extract with AI' }));
     expect(api.startReceiptExtraction).toHaveBeenCalledWith('R1', ['E1']);
     expect(onStarted).toHaveBeenCalledWith(expect.objectContaining({ running: true }));
@@ -88,11 +88,11 @@ describe('ReceiptAiSection', () => {
 
   it('shows the receipt page image before any AI extraction', () => {
     renderSection();
-    // The page image comes straight from the PDF, so it does not wait for the
-    // (slow) AI extraction.
+    // The page image is read from the stored receipt, so it does not wait for
+    // the (slow) AI extraction.
     expect(screen.getByRole('img', { name: 'Receipt page 1 for expense E1' }))
       .toHaveAttribute('src', '/api/local/ai/receipt-pages/R1/E1/1');
-    expect(screen.getByRole('link', { name: 'Open the full PDF' }))
+    expect(screen.getByRole('link', { name: 'Open the receipt file' }))
       .toHaveAttribute('href', '/api/local/report-batch/reports/R1/files/E1.pdf');
     expect(screen.getByText(/No AI extraction yet/)).toBeInTheDocument();
   });

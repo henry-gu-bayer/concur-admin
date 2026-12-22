@@ -11,7 +11,7 @@ vi.mock('./mgaClient', async (importOriginal) => ({
   mgaChatJson,
 }));
 
-import { checkReceipt, getAiStatus, handleAnalyzeUploadedReceipt } from './concurAi';
+import { checkReceipt, getAiStatus, handleAnalyzeUploadedReceipt, handleGetReceiptPage } from './concurAi';
 import { writeResult, type ReportBatchResult } from './reportBatchStore';
 import type { MgaConfig } from './mgaConfig';
 import { MgaError } from './mgaClient';
@@ -98,8 +98,60 @@ describe('checkReceipt', () => {
     expect(mgaChatJson).not.toHaveBeenCalled();
   });
 
+  it('reads an image receipt stored with a .bin name, using the bytes to type it', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+    storeReceipt(jpeg, 'E1.bin', '');
+    mgaChatJson.mockResolvedValue({
+      value: { documentType: 'receipt', matchesExpense: 'yes', issues: [] },
+      raw: '{}',
+      result: { content: '{}', model: config.imageModel, elapsedMs: 5 },
+    });
+
+    await checkReceipt(config, 'us-uat', 'R1', 'E1');
+    const imagePart = mgaChatJson.mock.calls[0][1].messages[1].content
+      .find((part: { type: string }) => part.type === 'image_url');
+    expect(imagePart.image_url.url).toMatch(/^data:image\/jpeg;base64,/);
+  });
+
   it('reports a missing image model as unavailable', async () => {
     await expect(checkReceipt({ ...config, imageModel: '' }, 'us-uat', 'R1', 'E1')).rejects.toMatchObject({ status: 503 });
+  });
+});
+
+describe('handleGetReceiptPage', () => {
+  function serve(fileName: string, contentType: string, bytes: Buffer) {
+    writeResult('us-uat', result({ expenses: [{ ...result().expenses[0], receipt: { state: 'ok', data: { fileName, contentType, bytes: bytes.length } } }] }));
+    mkdirSync(join(dataDirectory, 'us-uat', 'reports', 'R1'), { recursive: true });
+    writeFileSync(join(dataDirectory, 'us-uat', 'reports', 'R1', fileName), bytes);
+    const response = {
+      status: 0,
+      headers: {} as Record<string, string>,
+      body: undefined as Buffer | undefined,
+      writeHead(code: number, headers: Record<string, string>) { response.status = code; response.headers = headers; },
+      end(body: Buffer | string) { response.body = Buffer.isBuffer(body) ? body : Buffer.from(String(body)); },
+    };
+    handleGetReceiptPage(response as never, 'us-uat', 'R1', 'E1', 1);
+    return response;
+  }
+
+  it('serves a photo receipt as the single page, with its real type', () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+    const response = serve('E1.bin', '', jpeg);
+    expect(response.status).toBe(200);
+    // Without sniffing, the preview would get `application/octet-stream`.
+    expect(response.headers['Content-Type']).toBe('image/jpeg');
+    expect(response.body).toEqual(jpeg);
+  });
+
+  it('404s for a page the file does not have', () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+    writeResult('us-uat', result({ expenses: [{ ...result().expenses[0], receipt: { state: 'ok', data: { fileName: 'E1.jpg', contentType: 'image/jpeg', bytes: jpeg.length } } }] }));
+    mkdirSync(join(dataDirectory, 'us-uat', 'reports', 'R1'), { recursive: true });
+    writeFileSync(join(dataDirectory, 'us-uat', 'reports', 'R1', 'E1.jpg'), jpeg);
+    const response = { status: 0, body: '', writeHead(code: number) { response.status = code; }, end(text: string) { response.body = text; } };
+    handleGetReceiptPage(response as never, 'us-uat', 'R1', 'E1', 2);
+    expect(response.status).toBe(404);
+    expect(response.body).toMatch(/does not exist/);
   });
 });
 
@@ -118,6 +170,27 @@ describe('getAiStatus', () => {
 });
 
 describe('uploaded receipt analysis', () => {
+  function configureAi(): void {
+    process.env.MGA_BASE_URL = 'https://h/api/v2';
+    process.env.MGA_ACCESS_TOKEN = 't';
+    process.env.MGA_DEFAULT_MODEL = 'text';
+    process.env.MGA_IMAGE_MODEL = 'vision';
+  }
+
+  /** POST a body to the analyze handler and collect the JSON response. */
+  async function analyze(body: unknown): Promise<{ status: number; body: unknown }> {
+    const request = Object.assign(new EventEmitter(), {
+      headers: { origin: 'http://localhost:5173', host: 'localhost:5173' },
+      method: 'POST',
+    });
+    const response = { status: 0, body: undefined as unknown, writeHead(code: number) { response.status = code; }, end(text: string) { response.body = JSON.parse(text); } };
+    const pending = handleAnalyzeUploadedReceipt(request as never, response as never);
+    request.emit('data', Buffer.from(JSON.stringify(body)));
+    request.emit('end');
+    await pending;
+    return response;
+  }
+
   function jpegPdf(): Buffer {
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
     return Buffer.concat([
@@ -153,8 +226,54 @@ describe('uploaded receipt analysis', () => {
     expect(existsSync(join(dataDirectory, 'us-uat', 'reports'))).toBe(false);
   });
 
+  it('analyses a phone photo receipt (JPEG) without a PDF wrapper', async () => {
+    configureAi();
+    mgaChatJson.mockResolvedValue({ value: { documentType: 'receipt', matchesExpense: 'yes', issues: [] }, raw: '{}', result: { content: '{}', model: 'vision', elapsedMs: 5 } });
+    const photo = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+
+    const { status, body } = await analyze({ receiptBase64: `data:image/jpeg;base64,${photo.toString('base64')}` });
+
+    expect(status).toBe(200);
+    expect((body as { analysis: { pageCount: number } }).analysis).toMatchObject({ pageCount: 1 });
+    const imagePart = mgaChatJson.mock.calls[0][1].messages[1].content
+      .find((part: { type: string }) => part.type === 'image_url');
+    // The data URL must carry the format the bytes actually are, not the PDF
+    // type the view used to assume for every Image v1 download.
+    expect(imagePart.image_url.url).toMatch(/^data:image\/jpeg;base64,/);
+  });
+
+  it('decodes a BMP receipt to PNG before sending it', async () => {
+    configureAi();
+    mgaChatJson.mockResolvedValue({ value: { documentType: 'receipt', matchesExpense: 'unclear', issues: [] }, raw: '{}', result: { content: '{}', model: 'vision', elapsedMs: 5 } });
+    const header = Buffer.alloc(54);
+    header.write('BM', 0, 'latin1');
+    header.writeUInt32LE(58, 2);
+    header.writeUInt32LE(54, 10);
+    header.writeUInt32LE(40, 14);
+    header.writeInt32LE(1, 18);
+    header.writeInt32LE(1, 22);
+    header.writeUInt16LE(1, 26);
+    header.writeUInt16LE(24, 28);
+    header.writeUInt32LE(4, 34);
+    const bmp = Buffer.concat([header, Buffer.from([1, 2, 3, 0])]);
+
+    const { status } = await analyze({ receiptBase64: bmp.toString('base64'), context: 'Expense type: Hotel' });
+
+    expect(status).toBe(200);
+    const imagePart = mgaChatJson.mock.calls[0][1].messages[1].content
+      .find((part: { type: string }) => part.type === 'image_url');
+    expect(imagePart.image_url.url).toMatch(/^data:image\/png;base64,/);
+  });
+
+  it('explains an unreadable format instead of sending opaque bytes', async () => {
+    configureAi();
+    const { status, body } = await analyze({ receiptBase64: Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08]).toString('base64') });
+    expect(status).toBe(415);
+    expect((body as { error: string }).error).toMatch(/TIFF/i);
+    expect(mgaChatJson).not.toHaveBeenCalled();
+  });
+
   it('rejects an empty or oversized payload', async () => {
-    process.env.MGA_BASE_URL = 'https://h/api/v2';
     process.env.MGA_ACCESS_TOKEN = 't';
     process.env.MGA_DEFAULT_MODEL = 'text';
     process.env.MGA_IMAGE_MODEL = 'vision';
