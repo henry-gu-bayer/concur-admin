@@ -15,7 +15,7 @@
  * is unset. Matches the PDF extractor's hard cap so multi-page invoices are
  * read in full unless an operator deliberately lowers the limit.
  */
-export const MAX_RECEIPT_PAGES = 8;
+export const MAX_RECEIPT_PAGES = 20;
 export const DEFAULT_RECEIPT_PAGES = MAX_RECEIPT_PAGES;
 
 export interface MgaConfig {

@@ -9,15 +9,45 @@ const ENTERPRISE_SCHEMA = 'urn:ietf:params:scim:schemas:extension:enterprise:2.0
 const ORDER_PAGE_SIZE = 2048;
 const SORT_CHUNK_SIZE = 50_000;
 
-const { baseDirectory, entityId, generation, runId, sortFields } = workerData;
-const generationDirectory = join(baseDirectory, 'generations', generation);
-const browseDirectory = join(generationDirectory, 'browse');
-const outputDirectory = join(browseDirectory, 'generations', runId);
-const jobPath = join(browseDirectory, 'job.json');
-const rowsPath = join(outputDirectory, 'rows.ndjson');
-const entriesDirectory = join(outputDirectory, 'entries');
-const manifestPath = join(outputDirectory, 'manifest.json');
-const currentPath = join(browseDirectory, 'current.json');
+/**
+ * The job runs either inside a worker thread (production) or in-process (tests,
+ * and any caller that wants to await it directly). Both paths use this file, so
+ * the parameters and the paths derived from them are set by `init` instead of
+ * being read from `workerData` at import time — that would throw whenever the
+ * module is imported outside a worker.
+ */
+let baseDirectory;
+let entityId;
+let generation;
+let runId;
+let sortFields;
+let generationDirectory;
+let browseDirectory;
+let outputDirectory;
+let jobPath;
+let rowsPath;
+let entriesDirectory;
+let manifestPath;
+let currentPath;
+/** How many shards the source generation has (the writer always emits 256). */
+let shardCount = 256;
+
+/** Progress and terminal messages; null when run in-process without a sink. */
+let post = null;
+
+function init(options) {
+  ({ baseDirectory, entityId, generation, runId, sortFields } = options);
+  post = options.post ?? null;
+  shardCount = options.shardCount ?? 256;
+  generationDirectory = join(baseDirectory, 'generations', generation);
+  browseDirectory = join(generationDirectory, 'browse');
+  outputDirectory = join(browseDirectory, 'generations', runId);
+  jobPath = join(browseDirectory, 'job.json');
+  rowsPath = join(outputDirectory, 'rows.ndjson');
+  entriesDirectory = join(outputDirectory, 'entries');
+  manifestPath = join(outputDirectory, 'manifest.json');
+  currentPath = join(browseDirectory, 'current.json');
+}
 
 function now() { return new Date().toISOString(); }
 function tempPath(file) { return `${file}.${process.pid}.tmp`; }
@@ -84,10 +114,10 @@ async function lines(file) {
 async function saveJob(job) {
   job.updatedAt = now();
   await writeJsonAtomic(jobPath, job);
-  parentPort?.postMessage({ type: 'progress', job });
+  post?.({ type: 'progress', job });
 }
 function overallPercent(job, count) {
-  if (job.phase === 'rows') return Math.floor(((job.nextShard ?? 0) / 256) * 25);
+  if (job.phase === 'rows') return Math.floor(((job.nextShard ?? 0) / shardCount) * 25);
   const completeFields = job.completedFields?.length ?? 0;
   const withinField = count ? Math.min(1, (job.fieldEntries ?? 0) / count) : 0;
   return Math.min(99, Math.floor(25 + ((completeFields + withinField) / sortFields.length) * 74));
@@ -109,7 +139,7 @@ async function buildRows(job, expectedCount) {
   const entryFiles = new Map(await Promise.all(sortFields.map(async (field) => [field, await open(join(entriesDirectory, `${encodeURIComponent(field)}.ndjson`), 'a')])));
   let offset = rowBytes;
   let count = job.rowCount ?? 0;
-  for (let shardIndex = startShard; shardIndex < 256; shardIndex += 1) {
+  for (let shardIndex = startShard; shardIndex < shardCount; shardIndex += 1) {
     const shard = shardIndex.toString(16).padStart(2, '0');
     const file = join(generationDirectory, 'shards', `${shard}.ndjson`);
     const rowChunks = [];
@@ -128,12 +158,19 @@ async function buildRows(job, expectedCount) {
         count += 1;
       }
     }
-    if (rowChunks.length) await rows.write(Buffer.concat(rowChunks));
+    // Most shards of a realistic generation are empty. Checking file sizes and
+    // rewriting the checkpoint for each of them costs thousands of stat/write
+    // calls, so an empty shard only advances the cursor in memory; the
+    // checkpoint is written when a shard actually adds rows.
+    const wrote = rowChunks.length > 0;
+    if (wrote) await rows.write(Buffer.concat(rowChunks));
     await Promise.all(sortFields.map((field) => entryChunks.get(field).length ? entryFiles.get(field).write(entryChunks.get(field).join('')) : undefined));
+    job.nextShard = shardIndex + 1;
+    if (!wrote) continue;
     const rowStat = await stat(rowsPath);
     const entryBytes = Object.fromEntries(await Promise.all(sortFields.map(async (field) => [field, (await stat(join(entriesDirectory, `${encodeURIComponent(field)}.ndjson`))).size])));
     Object.assign(job, {
-      phase: 'rows', nextShard: shardIndex + 1, rowCount: count,
+      phase: 'rows', rowCount: count,
       rowBytes: rowStat.size, entryBytes,
       percent: overallPercent({ ...job, nextShard: shardIndex + 1 }, expectedCount),
       lastCheckpointAt: now(),
@@ -268,7 +305,7 @@ async function run() {
   job.state = 'running';
   job.error = undefined;
   await saveJob(job);
-  if ((job.nextShard ?? 0) < 256 || job.rowCount !== sourceManifest.count) await buildRows(job, sourceManifest.count);
+  if ((job.nextShard ?? 0) < shardCount || job.rowCount !== sourceManifest.count) await buildRows(job, sourceManifest.count);
   for (const field of sortFields) {
     if (job.completedFields.includes(field)) continue;
     const runDirectory = join(outputDirectory, 'runs', encodeURIComponent(field));
@@ -315,13 +352,33 @@ async function run() {
   await rm(entriesDirectory, { recursive: true, force: true });
   Object.assign(job, { state: 'complete', phase: 'complete', percent: 100, currentField: undefined, fieldEntries: 0, lastCheckpointAt: now() });
   await saveJob(job);
-  parentPort?.postMessage({ type: 'done', manifest });
+  post?.({ type: 'done', manifest });
 }
 
-run().catch(async (error) => {
-  const job = await readJson(jobPath) ?? { runId, entityId, sourceGeneration: generation, startedAt: now() };
-  Object.assign(job, { state: 'failed', error: error instanceof Error ? error.message : String(error), updatedAt: now() });
-  await writeJsonAtomic(jobPath, job).catch(() => undefined);
-  parentPort?.postMessage({ type: 'error', error: job.error });
-  process.exitCode = 1;
-});
+/**
+ * Run the browse job to completion and return its manifest.
+ *
+ * Throws after recording the failure in job.json, so a worker and an in-process
+ * caller observe the same error the UI would show.
+ */
+export async function runBrowseJob(options) {
+  init(options);
+  try {
+    return await run();
+  } catch (error) {
+    const job = await readJson(jobPath) ?? { runId, entityId, sourceGeneration: generation, startedAt: now() };
+    Object.assign(job, { state: 'failed', error: error instanceof Error ? error.message : String(error), updatedAt: now() });
+    await writeJsonAtomic(jobPath, job).catch(() => undefined);
+    post?.({ type: 'error', error: job.error });
+    throw error;
+  }
+}
+
+// Worker mode: take the parameters from workerData, forward progress to the
+// parent, and let the parent's 'error' event carry the failure. The catch here
+// only sets the exit code; the rejection has already been reported.
+if (workerData) {
+  runBrowseJob({ ...workerData, post: (message) => parentPort?.postMessage(message) }).catch(() => {
+    process.exitCode = 1;
+  });
+}

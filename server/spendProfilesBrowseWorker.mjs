@@ -10,16 +10,40 @@ const ROW_CHECKPOINT_SIZE = 20_000;
 const SORT_CHUNK_SIZE = 50_000;
 const WRITE_BATCH_SIZE = 1_000;
 
-const { baseDirectory, entityId, generation, runId, sortFields } = workerData;
-const generationDirectory = join(baseDirectory, 'generations', generation);
-const browseDirectory = join(generationDirectory, 'browse');
-const outputDirectory = join(browseDirectory, 'generations', runId);
-const jobPath = join(browseDirectory, 'job.json');
-const rowsPath = join(outputDirectory, 'rows.ndjson');
-const entriesDirectory = join(outputDirectory, 'entries');
-const manifestPath = join(outputDirectory, 'manifest.json');
-const currentPath = join(browseDirectory, 'current.json');
+/**
+ * The job runs in a worker thread (production) or in-process (tests and direct
+ * callers). Parameters and the paths derived from them are set by `init`
+ * rather than read from `workerData` at import time, which would throw outside
+ * a worker.
+ */
+let baseDirectory;
+let entityId;
+let generation;
+let runId;
+let sortFields;
+let generationDirectory;
+let browseDirectory;
+let outputDirectory;
+let jobPath;
+let rowsPath;
+let entriesDirectory;
+let manifestPath;
+let currentPath;
+/** Progress and terminal messages; null when run without a sink. */
+let post = null;
 
+function init(options) {
+  ({ baseDirectory, entityId, generation, runId, sortFields } = options);
+  post = options.post ?? null;
+  generationDirectory = join(baseDirectory, 'generations', generation);
+  browseDirectory = join(generationDirectory, 'browse');
+  outputDirectory = join(browseDirectory, 'generations', runId);
+  jobPath = join(browseDirectory, 'job.json');
+  rowsPath = join(outputDirectory, 'rows.ndjson');
+  entriesDirectory = join(outputDirectory, 'entries');
+  manifestPath = join(outputDirectory, 'manifest.json');
+  currentPath = join(browseDirectory, 'current.json');
+}
 function now() { return new Date().toISOString(); }
 function tempPath(file) { return `${file}.${process.pid}.tmp`; }
 function indexPath(field) { return join(generationDirectory, 'indexes', `${encodeURIComponent(field)}.ndjson`); }
@@ -45,7 +69,7 @@ async function lines(file) {
 async function saveJob(job) {
   job.updatedAt = now();
   await writeJsonAtomic(jobPath, job);
-  parentPort?.postMessage({ type: 'progress', job });
+  post?.({ type: 'progress', job });
 }
 function overallPercent(job, count) {
   if (job.phase === 'rows') return Math.min(25, Math.floor(((job.rowCount ?? 0) / Math.max(1, count)) * 25));
@@ -336,13 +360,27 @@ async function run() {
   await rm(entriesDirectory, { recursive: true, force: true });
   Object.assign(job, { state: 'complete', phase: 'complete', percent: 100, currentField: undefined, fieldEntries: 0, browseGeneration: runId, lastCheckpointAt: now() });
   await saveJob(job);
-  parentPort?.postMessage({ type: 'done', manifest });
+  post?.({ type: 'done', manifest });
 }
 
-run().catch(async (error) => {
-  const job = await readJson(jobPath) ?? { format: 'spend-profiles-browse-job-v1', runId, entityId, sourceGeneration: generation, startedAt: now() };
-  Object.assign(job, { state: 'failed', error: error instanceof Error ? error.message : String(error), updatedAt: now() });
-  await writeJsonAtomic(jobPath, job).catch(() => undefined);
-  parentPort?.postMessage({ type: 'error', error: job.error });
-  process.exitCode = 1;
-});
+
+/** Run the browse job to completion and return its manifest. */
+export async function runSpendBrowseJob(options) {
+  init(options);
+  try {
+    return await run();
+  } catch (error) {
+    const job = await readJson(jobPath) ?? { format: 'spend-profiles-browse-job-v1', runId, entityId, sourceGeneration: generation, startedAt: now() };
+    Object.assign(job, { state: 'failed', error: error instanceof Error ? error.message : String(error), updatedAt: now() });
+    await writeJsonAtomic(jobPath, job).catch(() => undefined);
+    post?.({ type: 'error', error: job.error });
+    throw error;
+  }
+}
+
+// Worker mode: the parent receives progress and the terminal rejection.
+if (workerData) {
+  runSpendBrowseJob({ ...workerData, post: (message) => parentPort?.postMessage(message) }).catch(() => {
+    process.exitCode = 1;
+  });
+}

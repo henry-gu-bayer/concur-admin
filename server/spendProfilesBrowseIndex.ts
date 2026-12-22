@@ -53,7 +53,50 @@ interface BrowseJob extends SpendProfilesBrowseProgress {
 interface IndexEntry { id: string; value: string }
 type BrowsePointer = [number, number, number];
 
-const activeWorkers = new Map<string, { worker: Worker; promise: Promise<BrowseManifest> }>();
+const activeWorkers = new Map<string, { worker: Worker | null; promise: Promise<BrowseManifest> }>();
+
+/**
+ * How a browse job is executed. Production uses a worker thread; tests can
+ * swap in an in-process runner, which removes the thread's start-up cost and
+ * the file races it causes against a test's temp-directory cleanup.
+ */
+type SpendBrowseRunner = (
+  options: { baseDirectory: string; entityId: string; generation: string; runId: string; sortFields: string[] },
+  onProgress?: (progress: SpendProfilesBrowseProgress) => void,
+) => Promise<BrowseManifest>;
+
+const workerRunner: SpendBrowseRunner = (options, onProgress) => new Promise((resolve, reject) => {
+  const worker = new Worker(join(process.cwd(), 'server', 'spendProfilesBrowseWorker.mjs'), { workerData: options });
+  let settled = false;
+  const finish = (callback: () => void) => {
+    if (settled) return;
+    settled = true;
+    callback();
+  };
+  worker.on('message', (message: { type?: string; job?: SpendProfilesBrowseProgress; manifest?: BrowseManifest; error?: string }) => {
+    if (message.type === 'progress' && message.job) onProgress?.(message.job);
+    if (message.type === 'done' && message.manifest) finish(() => resolve(message.manifest!));
+    if (message.type === 'error') finish(() => reject(new Error(message.error ?? 'Local Spend Profile browse indexing failed.')));
+  });
+  worker.on('error', (error) => finish(() => reject(error)));
+  worker.on('exit', (code) => {
+    if (code !== 0) finish(() => reject(new Error(`Local Spend Profile browse index worker exited with code ${code}.`)));
+  });
+});
+
+let browseRunner: SpendBrowseRunner = workerRunner;
+
+/** Replace the executor; pass nothing to restore the worker thread. */
+export function setSpendBrowseRunner(runner?: SpendBrowseRunner): void {
+  browseRunner = runner ?? workerRunner;
+}
+
+/** Resolve once no browse job started here is still running (test teardown). */
+export async function waitForSpendBrowseIdle(): Promise<void> {
+  while (activeWorkers.size > 0) {
+    await Promise.allSettled([...activeWorkers.values()].map((entry) => entry.promise));
+  }
+}
 
 function generationDirectory(baseDirectory: string, generation: string): string { return join(baseDirectory, 'generations', generation); }
 function browseDirectory(baseDirectory: string, generation: string): string { return join(generationDirectory(baseDirectory, generation), 'browse'); }
@@ -125,28 +168,9 @@ function startWorker(baseDirectory: string, entityId: string, generation: string
   if (!sortFields.length) return Promise.reject(new Error('The Spend Profiles snapshot has no fields available for browsing.'));
   const existing = readJob(baseDirectory, generation);
   const runId = existing && existing.state !== 'complete' ? existing.runId : `${Date.now()}-${randomUUID()}`;
-  const worker = new Worker(join(process.cwd(), 'server', 'spendProfilesBrowseWorker.mjs'), {
-    workerData: { baseDirectory, entityId, generation, runId, sortFields },
-  });
-  const promise = new Promise<BrowseManifest>((resolve, reject) => {
-    let settled = false;
-    const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
-      callback();
-    };
-    worker.on('message', (message: { type?: string; job?: SpendProfilesBrowseProgress; manifest?: BrowseManifest; error?: string }) => {
-      if (message.type === 'progress' && message.job) onProgress?.(message.job);
-      if (message.type === 'done' && message.manifest) finish(() => resolve(message.manifest!));
-      if (message.type === 'error') finish(() => reject(new Error(message.error ?? 'Local Spend Profile browse indexing failed.')));
-    });
-    worker.on('error', (error) => finish(() => reject(error)));
-    worker.on('exit', (code) => {
-      activeWorkers.delete(key);
-      if (code !== 0) finish(() => reject(new Error(`Local Spend Profile browse index worker exited with code ${code}.`)));
-    });
-  });
-  activeWorkers.set(key, { worker, promise });
+  const promise = browseRunner({ baseDirectory, entityId, generation, runId, sortFields }, onProgress)
+    .finally(() => { activeWorkers.delete(key); });
+  activeWorkers.set(key, { worker: null, promise });
   return promise;
 }
 

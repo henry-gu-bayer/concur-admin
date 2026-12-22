@@ -87,6 +87,19 @@ export interface ActiveUsersProgress {
 const pendingRefreshes = new Map<string, Promise<ActiveUsersSnapshot>>();
 const progressByEntity = new Map<string, ActiveUsersProgress>();
 const activeQueryCache = new Map<string, { ids: string[]; count: number; retrievedAt: string }>();
+/**
+ * Clear the per-entity in-memory state (testing only).
+ *
+ * These caches outlive one test's temp DATA_DIR, so a suite that swaps the
+ * directory between cases would otherwise carry a previous case's job progress
+ * or query cache into the next one.
+ */
+export function resetActiveUsersStateForTests(): void {
+  pendingRefreshes.clear();
+  progressByEntity.clear();
+  activeQueryCache.clear();
+}
+
 const USER_INDEX_FIELDS = ['id', 'name', 'preferredName', 'firstName', 'lastName', 'login', 'employee', 'email', 'active', 'costCenter', 'startDate', 'loginId', 'employeeNumber'];
 
 function idleProgress(entityId: string): ActiveUsersProgress {

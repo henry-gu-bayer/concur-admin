@@ -2,8 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activeUsersCsv, activeUserValues, fetchActiveUsersSnapshot, getActiveUsersProgress, queryActiveUsers, readActiveUsersSnapshot, resolveActiveUserReferences, restartActiveUsersRetrieval } from './concurUsers';
+import { activeUsersCsv, activeUserValues, fetchActiveUsersSnapshot, getActiveUsersProgress, queryActiveUsers, readActiveUsersSnapshot, resetActiveUsersStateForTests, resolveActiveUserReferences, restartActiveUsersRetrieval } from './concurUsers';
+import { runBrowseJob } from './activeUsersBrowseWorker.mjs';
 import { ShardedSnapshotWriter } from './shardedIdentitySnapshot';
+// The browse index normally builds in a worker thread. Under Vitest that adds
+// seconds of start-up and races the test's own temp-directory cleanup, so the
+// tests run the same job in-process through the injectable runner.
+import { setBrowseIndexRunner, waitForBrowseIndexIdle } from './activeUsersBrowseIndex';
 import { createRetrievalJob, readRetrievalJob, saveRetrievalPage, writeRetrievalJob } from './retrievalJobs';
 
 const { getServerAccessToken, refreshServerAccessToken, upstreamFetch, logApiCall, logApiCallFailure } = vi.hoisted(() => ({
@@ -43,18 +48,42 @@ function writeSpendProfilesPin(identityGeneration: string | undefined, entityId 
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // resetAllMocks also drops queued mockResolvedValueOnce values; clearAllMocks
+  // keeps them, so a case that queued more responses than it consumed leaked
+  // them into the next case.
+  vi.resetAllMocks();
+  // These maps live as long as the module, not the temp directory.
+  resetActiveUsersStateForTests();
+  // Build the browse index in-process: the worker thread adds seconds of
+  // start-up under Vitest and races the temp-directory cleanup below.
+  setBrowseIndexRunner((options, onProgress) => runBrowseJob({
+    ...options,
+    post: (message: { type?: string; job?: never }) => {
+      if (message.type === 'progress' && message.job) onProgress?.(message.job);
+    },
+  }) as Promise<never>);
   dataDirectory = mkdtempSync(join(tmpdir(), 'concur-users-'));
   vi.stubEnv('DATA_DIR', dataDirectory);
   getServerAccessToken.mockResolvedValue('server-token');
   refreshServerAccessToken.mockResolvedValue('refreshed-token');
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A job started without awaiting it (ensure*/resume*) must finish before the
+  // temp directory is removed and before the runner is restored.
+  await waitForBrowseIndexIdle();
+  resetActiveUsersStateForTests();
+  setBrowseIndexRunner();
   rmSync(dataDirectory, { recursive: true, force: true });
   vi.unstubAllEnvs();
 });
 
+/**
+ * Two cases here retrieve twice in a row and each retrieval builds a full
+ * browse index (11 sort fields over the snapshot), so they need more than the
+ * default 5 s. They are not hangs: a single case finishes in well under a
+ * second.
+ */
 describe('active Identity user snapshots', () => {
   it('resolves compact user references directly from the requested local generation', () => {
     const directory = join(dataDirectory, 'us-production', 'identity', 'active-users');

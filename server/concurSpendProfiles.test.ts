@@ -13,7 +13,8 @@ import {
 } from './concurSpendProfiles';
 import { activeUserValues, type ActiveUserProfile } from './concurUsers';
 import { readShardedManifest, ShardedSnapshotWriter } from './shardedIdentitySnapshot';
-import { buildSpendProfilesBrowseIndex } from './spendProfilesBrowseIndex';
+import { buildSpendProfilesBrowseIndex, setSpendBrowseRunner, waitForSpendBrowseIdle } from './spendProfilesBrowseIndex';
+import { runSpendBrowseJob } from './spendProfilesBrowseWorker.mjs';
 import { createRetrievalJob, readRetrievalJob, saveRetrievalPage, writeRetrievalJob } from './retrievalJobs';
 
 const { getServerAccessToken, refreshServerAccessToken, upstreamFetch, logApiCall, logApiCallFailure } = vi.hoisted(() => ({
@@ -67,14 +68,25 @@ function exportResponse() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // resetAllMocks also drops queued mockResolvedValueOnce values.
+  vi.resetAllMocks();
+  // Build the browse index in-process: the worker thread races the temp
+  // directory cleanup and leaves ENOTEMPTY behind.
+  setSpendBrowseRunner((options, onProgress) => runSpendBrowseJob({
+    ...options,
+    post: (message: { type?: string; job?: never }) => {
+      if (message.type === 'progress' && message.job) onProgress?.(message.job);
+    },
+  }) as Promise<never>);
   dataDirectory = mkdtempSync(join(tmpdir(), 'concur-spend-profiles-'));
   vi.stubEnv('DATA_DIR', dataDirectory);
   getServerAccessToken.mockResolvedValue('server-token');
   refreshServerAccessToken.mockResolvedValue('refreshed-token');
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await waitForSpendBrowseIdle();
+  setSpendBrowseRunner();
   rmSync(dataDirectory, { recursive: true, force: true });
   vi.unstubAllEnvs();
 });

@@ -40,7 +40,50 @@ interface BrowseJob extends ActiveUsersBrowseProgress {
   runId: string;
 }
 
-const activeWorkers = new Map<string, { worker: Worker; promise: Promise<BrowseManifest> }>();
+const activeWorkers = new Map<string, { worker: Worker | null; promise: Promise<BrowseManifest> }>();
+
+/**
+ * How a browse job is executed. Production uses a worker thread so the Vite
+ * dev server stays responsive during a large index build. Tests (and any
+ * caller that wants to await the result) can swap in an in-process runner with
+ * `setBrowseIndexRunner`, which removes the thread's start-up latency and the
+ * file races it causes under a test runner.
+ */
+type BrowseIndexRunner = (
+  options: { baseDirectory: string; entityId: string; generation: string; runId: string; sortFields: ActiveUserSortKey[] },
+  onProgress?: (progress: ActiveUsersBrowseProgress) => void,
+) => Promise<BrowseManifest>;
+
+const workerRunner: BrowseIndexRunner = (options, onProgress) => new Promise((resolve, reject) => {
+  const worker = new Worker(join(process.cwd(), 'server', 'activeUsersBrowseWorker.mjs'), { workerData: options });
+  worker.on('message', (message: { type?: string; job?: ActiveUsersBrowseProgress; manifest?: BrowseManifest; error?: string }) => {
+    if (message.type === 'progress' && message.job) onProgress?.(message.job);
+    if (message.type === 'done' && message.manifest) resolve(message.manifest);
+    if (message.type === 'error') reject(new Error(message.error ?? 'Local browse indexing failed.'));
+  });
+  worker.on('error', reject);
+  worker.on('exit', (code) => {
+    if (code !== 0) reject(new Error(`Local browse index worker exited with code ${code}.`));
+  });
+});
+
+let browseIndexRunner: BrowseIndexRunner = workerRunner;
+
+/** Replace the executor; pass nothing to restore the worker thread. */
+export function setBrowseIndexRunner(runner?: BrowseIndexRunner): void {
+  browseIndexRunner = runner ?? workerRunner;
+}
+
+/**
+ * Resolve once no browse job started through this module is still running.
+ * A job can be started without awaiting it (`ensureActiveUsersBrowseIndex`);
+ * a test tearing down its temp directory must let it finish first.
+ */
+export async function waitForBrowseIndexIdle(): Promise<void> {
+  while (activeWorkers.size > 0) {
+    await Promise.allSettled([...activeWorkers.values()].map((entry) => entry.promise));
+  }
+}
 
 function generationDirectory(baseDirectory: string, generation: string): string { return join(baseDirectory, 'generations', generation); }
 function browseDirectory(baseDirectory: string, generation: string): string { return join(generationDirectory(baseDirectory, generation), 'browse'); }
@@ -103,22 +146,9 @@ function startWorker(baseDirectory: string, entityId: string, generation: string
   if (pending) return pending.promise;
   const existing = readJob(baseDirectory, generation);
   const runId = existing && existing.state !== 'complete' ? existing.runId : `${Date.now()}-${randomUUID()}`;
-  const worker = new Worker(join(process.cwd(), 'server', 'activeUsersBrowseWorker.mjs'), {
-    workerData: { baseDirectory, entityId, generation, runId, sortFields: BROWSE_SORT_FIELDS },
-  });
-  const promise = new Promise<BrowseManifest>((resolve, reject) => {
-    worker.on('message', (message: { type?: string; job?: ActiveUsersBrowseProgress; manifest?: BrowseManifest; error?: string }) => {
-      if (message.type === 'progress' && message.job) onProgress?.(message.job);
-      if (message.type === 'done' && message.manifest) resolve(message.manifest);
-      if (message.type === 'error') reject(new Error(message.error ?? 'Local browse indexing failed.'));
-    });
-    worker.on('error', reject);
-    worker.on('exit', (code) => {
-      activeWorkers.delete(key);
-      if (code !== 0) reject(new Error(`Local browse index worker exited with code ${code}.`));
-    });
-  });
-  activeWorkers.set(key, { worker, promise });
+  const promise = browseIndexRunner({ baseDirectory, entityId, generation, runId, sortFields: BROWSE_SORT_FIELDS }, onProgress)
+    .finally(() => { activeWorkers.delete(key); });
+  activeWorkers.set(key, { worker: null, promise });
   return promise;
 }
 
