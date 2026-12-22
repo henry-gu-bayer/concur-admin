@@ -39,7 +39,8 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    /* Brand — single restrained accent (enterprise blue) */
+    /* Brand — single restrained accent (enterprise blue). Filled primary
+       CTAs keep this blue even under UAT so important actions stay highlighted. */
     --primary: 221 83% 32%;
     --primary-foreground: 210 40% 98%;
 
@@ -62,6 +63,11 @@
        test data is never mistaken for production. Production uses the blue
        accent, so magenta must stay far from blue. */
     --uat: 322 72% 42%;
+
+    /* Clickable text (outline/ghost buttons, links, row openers) follows the
+       active environment. Stored as raw HSL channels (not var(--primary)) so
+       Tailwind opacity modifiers like text-action/80 and bg-action/5 resolve. */
+    --action: 221 83% 32%;
 
     --border: 214 28% 88%;
     --input: 214 28% 86%;
@@ -94,9 +100,20 @@
     --warning: 32 90% 55%;
     --warning-foreground: 222 47% 11%;
     --uat: 322 80% 62%;
+    --action: 217 91% 65%;
     --border: 217 33% 18%;
     --input: 217 33% 20%;
     --ring: 217 91% 65%;
+  }
+
+  /* Remap interactive action ink while a UAT entity is selected. The filled
+     primary CTA stays on --primary (blue) so important buttons still pop. */
+  [data-environment="uat"] {
+    --action: 322 72% 42%;
+  }
+
+  .dark [data-environment="uat"] {
+    --action: 322 80% 62%;
   }
 
   * { @apply border-border; }

@@ -219,7 +219,7 @@ export function LocationsView({ entityId = getActiveEntityId() }: { entityId?: s
                           <button
                             type="button"
                             onClick={() => selectLocation(entityId, key)}
-                            className="max-w-full break-words rounded-sm text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="max-w-full break-words rounded-sm text-left transition-colors hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             {location.Name ?? '—'}
                           </button>

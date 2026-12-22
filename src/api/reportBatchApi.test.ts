@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  cancelReportBatch, deleteAllReportResults, deleteSelectedReportResults, getReportBatch, getReportBatchResult, listAllReportRows, listReportBatches, ReportBatchActiveError,
+  cancelReportBatch, deleteAllReportResults, deleteSelectedReportResults, fetchReportBatchReceiptFile, getReportBatch, getReportBatchResult, listAllReportRows, listReportBatches, ReportBatchActiveError,
   resumeReportBatch, startReportBatch,
 } from './reportBatchApi';
 
@@ -59,6 +59,19 @@ describe('reportBatchApi', () => {
     fetchMock.mockResolvedValueOnce(json(200, { rows: [{ reportId: 'R1', runId: null }] }));
     await expect(listAllReportRows()).resolves.toEqual([{ reportId: 'R1', runId: null }]);
     expect(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]).toBe('/api/local/report-batch/reports');
+  });
+
+  it('fetches a stored receipt file with the entity header as a blob', async () => {
+    const bytes = new Uint8Array([37, 80, 68, 70]); // %PDF
+    fetchMock.mockResolvedValue(new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf' } }));
+    const receipt = await fetchReportBatchReceiptFile('R1', 'E1.pdf');
+    expect(receipt.contentType).toBe('application/pdf');
+    expect(receipt.fileName).toBe('E1.pdf');
+    expect(await receipt.blob.arrayBuffer()).toEqual(bytes.buffer);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/local/report-batch/reports/R1/files/E1.pdf',
+      expect.objectContaining({ method: 'GET', headers: { 'X-Concur-Entity': 'us-uat' }, cache: 'no-store' }),
+    );
   });
 
   it('posts cancel, resume, delete-all, and delete-selected', async () => {

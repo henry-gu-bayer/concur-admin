@@ -150,10 +150,10 @@ export function ExpenseGroupsView({ initialScope = 'groups' }: { initialScope?: 
                   aria-selected={selected}
                   aria-controls="expense-groups-search-results"
                   onClick={() => setActiveScope(scope.id)}
-                  className={`min-w-0 border-r px-2 py-2 text-center text-xs font-medium transition-colors last:border-r-0 focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:px-4 sm:text-sm ${selected ? 'bg-primary/5 text-primary shadow-[inset_0_-2px_0_hsl(var(--primary))]' : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'}`}
+                  className={`min-w-0 border-r px-2 py-2 text-center text-xs font-medium transition-colors last:border-r-0 focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:px-4 sm:text-sm ${selected ? 'bg-action/5 text-action shadow-[inset_0_-2px_0_hsl(var(--action))]' : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'}`}
                 >
                   <span className="block break-words">{scope.label}</span>
-                  <span className={`block text-xs tabular-nums ${selected ? 'text-primary/80' : 'text-muted-foreground'}`}>{count.toLocaleString()}</span>
+                  <span className={`block text-xs tabular-nums ${selected ? 'text-action/80' : 'text-muted-foreground'}`}>{count.toLocaleString()}</span>
                 </button>
               );
             })}
@@ -201,7 +201,7 @@ export function ExpenseGroupsView({ initialScope = 'groups' }: { initialScope?: 
             <button
               type="button"
               onClick={clearAllConditions}
-              className="ml-auto rounded-sm px-1 py-1 text-xs font-medium text-primary hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="ml-auto rounded-sm px-1 py-1 text-xs font-medium text-action hover:text-action/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Clear all
             </button>
@@ -382,7 +382,7 @@ function ExpenseTypeSearchResults({ items }: { items: ExpenseTypeSearchItem[] })
                       type="button"
                       onClick={() => setSelectedKey(active ? null : key)}
                       aria-expanded={active}
-                      className="rounded-sm text-left font-medium hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-sm text-left font-medium hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {expenseTypeName(expenseType)}
                     </button>

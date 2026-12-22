@@ -520,7 +520,7 @@ const ListItemRow = memo(function ListItemRow({
             list stay windowed. The full value stays available as a tooltip and
             in the detail pane. */}
         {onSelect ? (
-          <button type="button" aria-label={`View list item ${row.name}`} title={row.name} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onSelect(row)}>
+          <button type="button" aria-label={`View list item ${row.name}`} title={row.name} className="min-w-0 truncate text-left text-xs font-medium hover:text-action focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onSelect(row)}>
             {row.name}
           </button>
         ) : (

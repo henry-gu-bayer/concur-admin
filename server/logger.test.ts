@@ -233,6 +233,29 @@ describe('failure logging', () => {
     expect(JSON.stringify(entry)).not.toContain('response-secret-token');
   });
 
+  it('masks the MGA access token header like any other bearer credential', () => {
+    const directory = logDirectory();
+
+    logApiCall('us-uat', {
+      method: 'POST',
+      url: 'https://chat.example.test/api/v2/chat/completions',
+      requestHeaders: {
+        'Content-Type': 'application/json',
+        'x-baychatgpt-accesstoken': 'mga-access-token-value',
+        Accept: 'application/json',
+      },
+      requestBody: JSON.stringify({ model: 'qwen3.8-flash', messages: [{ role: 'user', content: 'hi' }] }),
+      response: { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'qwen3.8-flash' }) },
+      responseTimeMs: 900,
+    }, directory);
+
+    const [entry] = readEntries(directory, 'us-uat');
+    expect(JSON.stringify(entry)).not.toContain('mga-access-token-value');
+    expect(entry.requestHeaders).toMatchObject({ 'x-baychatgpt-accesstoken': '***' });
+    // Other headers stay readable: only the credential is masked.
+    expect(Object.values(entry.requestHeaders)).toContain('application/json');
+  });
+
   it('masks signed receipt URLs returned by Image v1', () => {
     const directory = logDirectory();
     const signedUrl = 'https://www-us.example.test/imaging/web/file/secret-path?id=secret';

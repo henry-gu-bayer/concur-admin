@@ -53,6 +53,15 @@ export function enforceRequestPolicy(req: RequestLike, res: ResponseLike, policy
 /** Returns null for the generic Concur proxy, whose method must be forwarded unchanged. */
 export function localRoutePolicy(rawUrl: string): RoutePolicy | null {
   const pathname = rawUrl.split('?')[0];
+  // AI routes spend a paid, rate-limited credential and send data to an LLM, so
+  // every request that reaches the model is a same-origin POST.
+  if (pathname.startsWith('/api/local/ai/')) {
+    const isMutation = pathname === '/api/local/ai/receipt-check'
+      || pathname === '/api/local/ai/receipt-analyze'
+      || pathname === '/api/local/ai/receipt-extract'
+      || /^\/api\/local\/ai\/receipt-extract\/[^/]+\/cancel$/.test(pathname);
+    return isMutation ? { methods: ['POST'], sameOrigin: true } : { methods: ['GET'] };
+  }
   // Report batch routes carry a user-supplied Report ID as the last segment of
   // a GET (…/reports/{reportId}); an ID like "refresh" or "export" must not hit
   // the suffix rules below, so this prefix is classified explicitly.

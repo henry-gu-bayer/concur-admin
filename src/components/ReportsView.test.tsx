@@ -910,8 +910,13 @@ describe('ReportsView', () => {
     await user.click(await screen.findByText('Berlin trip'));
 
     const panel = screen.getByRole('complementary', { name: /report details/i });
-    const entriesButton = within(panel).getByRole('button', { name: /retrieve entries/i });
-    expect(entriesButton).toHaveClass('bg-blue-600');
+    const actions = within(panel).getByRole('group', { name: 'Report actions' });
+    for (const label of ['Header form fields', 'API details', 'View image', 'Travel requests', 'Exceptions', 'Comments']) {
+      expect(within(actions).getByRole('button', { name: label })).toHaveClass('text-action');
+    }
+    const entriesButton = within(actions).getByRole('button', { name: /retrieve entries/i });
+    expect(entriesButton).toHaveClass('bg-primary', 'text-primary-foreground');
+    expect(entriesButton).not.toHaveClass('text-action');
     expect(entriesButton).not.toHaveClass('w-full');
     // The action stays in the fixed detail header rather than scrolling with the fields.
     expect(entriesButton.closest('header')).toContainElement(within(panel).getByRole('heading', { name: 'Berlin trip' }));
@@ -1829,6 +1834,11 @@ describe('ReportsView', () => {
     expect(within(apiDetails).queryByText('Expense type · Name')).not.toBeInTheDocument();
     expect(within(apiDetails).queryByText('Payment type · Name')).not.toBeInTheDocument();
     expect(within(workspace).getByRole('button', { name: /back to reports/i })).toHaveClass('bg-card');
+
+    const entryActions = within(workspace).getByRole('navigation', { name: 'Report actions' });
+    for (const label of ['Report header', 'Comments', 'Exceptions', 'Associated requests', 'Refresh entries']) {
+      expect(within(entryActions).getByRole('button', { name: label })).toHaveClass('text-action');
+    }
   });
 
   it('keeps the v3 entry ID in API details and adjusts API field width independently', async () => {

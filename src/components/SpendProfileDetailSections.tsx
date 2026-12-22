@@ -237,7 +237,7 @@ function RoleItem({ role }: { role: SpendRole }) {
             aria-expanded={open}
             aria-controls={contentId}
             aria-label={`${open ? 'Collapse' : 'Expand'} groups for ${roleName}`}
-            className="shrink-0 rounded px-1.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="shrink-0 rounded px-1.5 py-1 text-[11px] font-medium text-action hover:bg-action/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {open ? 'Hide' : 'Show'} {groups.length} groups
           </button>

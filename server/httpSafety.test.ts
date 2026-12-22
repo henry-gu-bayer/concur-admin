@@ -17,6 +17,13 @@ describe('local endpoint request safety', () => {
     for (const action of ['cancel', 'resume', 'delete']) {
       expect(localRoutePolicy(`${run}/${action}`)).toEqual({ methods: ['POST'], sameOrigin: true });
     }
+    expect(localRoutePolicy('/api/local/ai/status')).toEqual({ methods: ['GET'] });
+    expect(localRoutePolicy('/api/local/ai/receipt-check')).toEqual({ methods: ['POST'], sameOrigin: true });
+    expect(localRoutePolicy('/api/local/ai/receipt-analyze')).toEqual({ methods: ['POST'], sameOrigin: true });
+    expect(localRoutePolicy('/api/local/ai/receipt-extract')).toEqual({ methods: ['POST'], sameOrigin: true });
+    expect(localRoutePolicy('/api/local/ai/receipt-extract/R1/cancel')).toEqual({ methods: ['POST'], sameOrigin: true });
+    expect(localRoutePolicy('/api/local/ai/receipt-extract/R1')).toEqual({ methods: ['GET'] });
+    expect(localRoutePolicy('/api/local/ai/receipt-pages/R1/E1/1')).toEqual({ methods: ['GET'] });
     expect(localRoutePolicy('/api/local/report-batch/reports/delete-all')).toEqual({ methods: ['POST'], sameOrigin: true });
     expect(localRoutePolicy('/api/local/report-batch/reports/delete')).toEqual({ methods: ['POST'], sameOrigin: true });
     expect(localRoutePolicy('/api/local/report-batch/runs')).toEqual({ methods: ['GET'] });

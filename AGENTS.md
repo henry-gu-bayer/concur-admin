@@ -40,6 +40,43 @@ npm run preview        # serve dist/ on PORT (default 5173; preview has NO backe
 node scripts/generate-geo-data.mjs   # regenerate src/data/countries.json + subdivisions.json
 ```
 
+### Starting the dev server (TLS for MGA)
+
+`npm run dev` is enough for Concur. MGA (`chat.int.alicn.bayer.cn`) presents a certificate
+signed by the corporate proxy's interception CA, which Node does not trust by default, so
+every MGA request fails with `UNABLE_TO_VERIFY_LEAF_SIGNATURE`. The CA must be trusted
+**before Node starts** — setting it from `.env` or `vite.config.ts` is too late, because
+`NODE_EXTRA_CA_CERTS` is read during startup.
+
+1. Export the CA once to `mga-ca.pem` in the project root (git-ignored). The signer is the
+   proxy CA, not a Bayer internal root:
+
+   ```powershell
+   $c = Get-ChildItem Cert:\LocalMachine\CA, Cert:\LocalMachine\Root |
+        Where-Object { $_.Subject -like 'CN=BAYER PROXY,*' } | Select-Object -First 1
+   $out = @('-----BEGIN CERTIFICATE-----')
+   $b = [Convert]::ToBase64String($c.RawData)
+   for ($i = 0; $i -lt $b.Length; $i += 64) { $out += $b.Substring($i, [Math]::Min(64, $b.Length - $i)) }
+   $out += '-----END CERTIFICATE-----'
+   $out -join "`n" | Set-Content -Encoding ascii 'mga-ca.pem'
+   ```
+
+   A file that is only a few hundred bytes with no base64 body is broken; check with
+   `openssl x509 -in mga-ca.pem -noout -subject` → `CN=BAYER PROXY`.
+
+2. Start the server from the project root, so the relative path resolves:
+
+   ```bash
+   NODE_EXTRA_CA_CERTS=mga-ca.pem npm run dev
+   ```
+
+   PowerShell: `$env:NODE_EXTRA_CA_CERTS='mga-ca.pem'; npm run dev`.
+   Without `mga-ca.pem`, plain `npm run dev` still works — only MGA calls fail.
+
+Never use `NODE_TLS_REJECT_UNAUTHORIZED=0` as a shortcut: it disables certificate checks for
+every outbound request, including the ones carrying Concur credentials and the MGA token.
+The proxy CA expires (2027-02-24 when this was written); re-export it if TLS starts failing.
+
 `npm run lint` exists in `package.json` but eslint is **not** a dependency and there is no eslint
 config in the repo — the script is currently non-functional. Do not rely on it.
 
@@ -53,6 +90,11 @@ Concur credentials with `VITE_` (that would leak them into the browser bundle).
   `CLIENT_ID`, `CLIENT_SECRET`, `REFRESH_TOKEN`. An entity missing any of these is reported as
   "not configured" but doesn't block other entities.
 - `DATA_DIR` (default `data`), `LOG_DIR` (default `logs`), `LOG_LEVEL` (`debug|info|warn|error|silent`).
+- `MGA_BASE_URL`, `MGA_ACCESS_TOKEN`, `MGA_DEFAULT_MODEL`, `MGA_IMAGE_MODEL`,
+  `MGA_RECEIPT_PAGES` (1–8, default 8) — myGenAssist. All are
+  are server-only (same rule as the Concur credentials); a missing base URL or token reports AI as
+  "not configured" without blocking anything else. `MGA_BASE_URL` includes `/api/v2`.
+  TLS needs the proxy CA — see "Starting the dev server (TLS for MGA)".
 - `PORT` (default `5173`) — local dev and preview port, an integer from 1 to 65535. Restart the server after changing it. Startup fails if the port is occupied instead of switching to another port.
 - `CONCUR_NETWORK_MODE` — `direct` (default) or `proxy`, applied globally to OAuth and every
   Concur API request. In proxy mode, `CONCUR_PROXY_URL` takes precedence; otherwise the server
@@ -87,6 +129,29 @@ select the entity (default: first configured). Endpoints:
   `forms`, `localities/countries`, `locations`, `api-logs`, plus `…/refresh` variants that re-fetch
   from Concur. These persist JSON snapshots under `data/<entityId>/` so the UI browses local data
   and only hits Concur on explicit refresh.
+- `/api/local/ai/…` — AI features backed by myGenAssist (MGA), see `server/concurAi.ts`.
+  `GET status` reports whether MGA is configured (never the token); `POST receipt-check`
+  (`{ reportId, expenseId }`) compares a stored receipt image with its expense. Prompts are built
+  server-side with login IDs, person names, and vendor names removed; prompt and completion text
+  are never written to the API log. Every AI route is a same-origin POST (or GET for reads) under
+  `localRoutePolicy`; the access token never reaches the browser.
+  There is no report-level AI summary: the AI features are receipt checks and receipt extraction,
+  both attached to individual expenses.
+  `POST receipt-extract` (`{ reportId, expenseIds? }`) starts a background job that reads each
+  stored receipt — a PDF, or a single image when the employee attached a phone photo — and asks
+  the image model for supplier, tax ID, invoice number/type, date, amount, tax, line items,
+  document type, and a match verdict. PDF pages are recovered by walking Image XObjects (Concur
+  receipts embed one JPEG per page, so no PDF library is needed — `server/receiptPdf.ts`);
+  `server/receiptImage.ts` identifies a file by its magic bytes and accepts JPEG, PNG, GIF, WEBP
+  and BMP (BMP is decoded to PNG), refusing TIFF/HEIC with an explanation instead of sending bytes
+  the model cannot read. Results and the page images are stored in the report folder
+  (`receipt-extractions.json`, `receipt-pages/`); `GET receipt-extract/{reportId}` polls status,
+  `…/cancel` stops, `GET receipt-pages/{reportId}/{expenseId}/{page}` serves the image the model
+  read. One page per receipt, ~30–75 s each, so it runs as a job rather than a request.
+  `MGA_RECEIPT_PAGES` caps how many pages are sent (default all up to 8); they go in one
+  request so the model can merge a multi-page invoice. `POST receipt-analyze` (`{ receiptBase64, context }`) analyses a
+  receipt the browser already downloaded (Expense Reports), sharing the same prompt and
+  normalisation via `extractReceiptDocument`; nothing is stored for that path.
 - `POST /api/local/sae/check` — validates a local SAE extract file, or every `.txt` in a folder
   (default `data/integrations/sae/`), against `docs/EXP_SPEC_SAE_V3.md` (`server/saeValidator.ts`,
   layout in `server/saeLayout.ts`). V2 extracts are auto-detected and checked on columns 1–256.
@@ -117,12 +182,27 @@ Key modules:
   before writing.
 - `server/concur{Lists,ListItems,ExpenseGroups,Forms,Localities,Locations}.ts` — per-domain
   fetch/paginate/persist/serve handlers.
+- `server/receipt{Pdf,Image,Extract}.ts` — receipt file → page images (zero dependency): PDF page
+  extraction (`receiptPdf.ts`), format sniffing plus BMP→PNG decoding for photo/screenshot receipts
+  (`receiptImage.ts`), and the background receipt-extraction job (progress, cancel, persisted
+  results).
+- `server/mga{Config,Client}.ts` — MGA configuration (`MGA_*` in .env) and the OpenAI-compatible
+  chat client (`x-baychatgpt-accesstoken`, `POST {base}/chat/completions`, `server/mgaClient.ts`).
 - `server/reportBatch{Concur,Store,Pipeline}.ts` — Report Batch call layer (path builders mirror
   `src/api/reportsApi.ts`; keep them identical), run store (hashed result file names, validated run
   IDs), and the per-report step sequence.
 
 ### Frontend — `src/` (React SPA)
 
+- Expense Reports shows AI receipt analysis per entry (`ReceiptAnalysisPanel`) from the blob it
+  already downloads through Image v1 — no Report Batch export needed.
+- Report Batch lays a selected report out like Expense Reports (`ReportBatchDetail`): a header
+  band with the amount and status badges, one combined "Report header" section (v3 fields + v4
+  additions + report exceptions + comments), then an expense **list + detail split**
+  (`ExpenseWorkspace` / `ExpenseRow`, a `ResizableDetailLayout`). Selecting a row shows that
+  expense's fields, attendees, exceptions, comments, receipt, and AI extraction in the pane beside
+  it. "Extract all receipts with AI" sits in the expense-list header; each expense's detail has its
+  own "Extract with AI" for one receipt.
 - `src/registry/categories.tsx` — **the single extension point.** Adding a Concur configuration
   feature = appending one `CategoryDescriptor` here (navigation metadata plus its `render`
   function). The sidebar and main stage consume it without an `App.tsx` routing branch.
@@ -170,6 +250,9 @@ Key modules:
   importing of `server/` modules from `src/`.
 - The browser only ever sees the short-lived access token; the OAuth exchange and the Concur proxy
   are server-side.
+- The MGA access token is sent only by `server/mgaClient.ts` as the `x-baychatgpt-accesstoken`
+  header; `logger.ts` masks that header. AI prompts are built from exported report data with
+  login IDs, person names, and vendor names stripped.
 - All API traffic is logged to `logs/<entityId>/api.log`; when adding new upstream calls, route
   them through the existing logger so masking (`maskValue`/`maskDeep`/JWT regex) applies. Never log
   unmasked tokens or secrets.

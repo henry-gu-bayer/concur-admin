@@ -142,6 +142,9 @@ export function ReportBatchView() {
   const [statusFilter, setStatusFilter] = useState<ReportBatchStatusFilter>(session?.statusFilter ?? 'all');
   const [textFilter, setTextFilter] = useState(session?.textFilter ?? '');
   const [selectedReportId, setSelectedReportId] = useState<string | null>(session?.selectedReportId ?? null);
+  // Same journey as Expense Reports: View entries replaces the batch list with a
+  // full entries workspace; Back to report restores the header detail pane.
+  const [entriesOpen, setEntriesOpen] = useState(false);
 
   const parsed = useMemo(() => parseReportIdText(inputText), [inputText]);
   const activeRows = useMemo(
@@ -180,6 +183,10 @@ export function ReportBatchView() {
   useEffect(() => {
     reportBatchViewSessions.set(entityId, { selectedRunId, showAllReports, statusFilter, textFilter, selectedReportId, scrollTop: virtualRows.scrollTop });
   }, [entityId, selectedRunId, showAllReports, statusFilter, textFilter, selectedReportId, virtualRows.scrollTop]);
+
+  useEffect(() => {
+    setEntriesOpen(false);
+  }, [selectedReportId, selectedRunForDetail]);
 
   const refreshRuns = useCallback(async (preferRunId?: string | null) => {
     try {
@@ -516,7 +523,18 @@ export function ReportBatchView() {
     <div className="flex h-full min-h-0 flex-col">
       {runsError && <ErrorPanel title="Could not read report batches" message={runsError} onRetry={() => void refreshRuns()} />}
 
-      {!runsError && runs && (
+      {!runsError && runs && entriesOpen && selectedRow && selectedRunForDetail && (
+        <div className="min-h-0 flex-1">
+          <ReportBatchDetail
+            runId={selectedRunForDetail}
+            row={selectedRow}
+            entriesOpen
+            onBackFromEntries={() => setEntriesOpen(false)}
+          />
+        </div>
+      )}
+
+      {!runsError && runs && !entriesOpen && (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {runs.length > 0 && (
@@ -599,7 +617,13 @@ export function ReportBatchView() {
             <div className="min-h-0 flex-1">
               <ResizableDetailLayout
                 list={list}
-                detail={<ReportBatchDetail runId={selectedRunForDetail} row={selectedRow} />}
+                detail={(
+                  <ReportBatchDetail
+                    runId={selectedRunForDetail}
+                    row={selectedRow}
+                    onViewEntries={() => setEntriesOpen(true)}
+                  />
+                )}
                 label="Resize batch results and report detail"
                 initialListPercent={60}
               />

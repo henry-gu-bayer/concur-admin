@@ -613,6 +613,32 @@ describe('fetchExpenseEntryReceipt', () => {
     await expect(fetchExpenseEntryReceipt('entry-1')).rejects.toThrow(/did not return a receipt url/i);
     expect(concurFetch).not.toHaveBeenCalled();
   });
+
+  it('types a photo receipt from its bytes when Image v1 reports no content type', async () => {
+    const sourceUrl = 'https://www-us.example.test/imaging/web/file/signed?id=photo';
+    concurGet.mockResolvedValue({ Id: 'entry-1', Url: sourceUrl });
+    // A phone photo served as opaque bytes — the common Image v1 case.
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+    concurFetch.mockResolvedValue(new Response(jpeg, {
+      status: 200,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    }));
+
+    const receipt = await fetchExpenseEntryReceipt('entry-1');
+    // The preview would otherwise feed a JPEG to the PDF reader.
+    expect(receipt.contentType).toBe('image/jpeg');
+  });
+
+  it('keeps a declared type the bytes cannot identify', async () => {
+    const sourceUrl = 'https://www-us.example.test/imaging/web/file/signed?id=scan';
+    concurGet.mockResolvedValue({ Id: 'entry-1', Url: sourceUrl });
+    concurFetch.mockResolvedValue(new Response(new TextEncoder().encode('opaque'), {
+      status: 200,
+      headers: { 'Content-Type': 'image/tiff' },
+    }));
+
+    expect((await fetchExpenseEntryReceipt('entry-1')).contentType).toBe('image/tiff');
+  });
 });
 
 describe('fetchExpenseReportImage', () => {

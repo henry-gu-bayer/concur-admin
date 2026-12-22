@@ -33,9 +33,9 @@ function LinkedValue({ row, entityId }: { row: ConfiguredFieldValue; entityId: s
   }, [row.link, entityId, retry]);
 
   if (!row.link) return <>{row.value}</>;
-  if (error) return <span className="flex flex-wrap items-center gap-2"><span>{row.value}</span><span className="text-muted-foreground">Value unavailable</span><button type="button" className="text-primary underline" onClick={() => setRetry(value => value + 1)}>Retry</button></span>;
+  if (error) return <span className="flex flex-wrap items-center gap-2"><span>{row.value}</span><span className="text-muted-foreground">Value unavailable</span><button type="button" className="text-action underline" onClick={() => setRetry(value => value + 1)}>Retry</button></span>;
   if (resolved === null) return <span role="status" className="text-muted-foreground">Retrieving value…</span>;
-  return <span className="inline-flex items-start gap-1.5"><LinkSimpleIcon aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-primary" />{resolved}</span>;
+  return <span className="inline-flex items-start gap-1.5"><LinkSimpleIcon aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-action" />{resolved}</span>;
 }
 
 function FieldProperties({ row, entityId, anchor, onClose }: { row: ConfiguredFieldValue; entityId: string; anchor: HTMLElement; onClose: () => void }) {
@@ -114,7 +114,7 @@ export function ConfiguredFormFields({ rows, entityId }: { rows: ConfiguredField
         )}
       </dt>
       <dd className={`min-w-0 break-words rounded px-2 py-1 ${row.field.fieldAccess === 'HD' ? 'bg-muted text-muted-foreground' : 'text-foreground'}`}><LinkedValue row={row} entityId={entityId} /></dd>
-      <button type="button" aria-label={`Properties for ${row.label}`} title={`Properties for ${row.label}`} onClick={event => setSelected({ row, anchor: event.currentTarget })} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"><SlidersHorizontalIcon aria-hidden="true" size={17} /></button>
+      <button type="button" aria-label={`Properties for ${row.label}`} title={`Properties for ${row.label}`} onClick={event => setSelected({ row, anchor: event.currentTarget })} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-action focus-visible:ring-2 focus-visible:ring-ring"><SlidersHorizontalIcon aria-hidden="true" size={17} /></button>
     </div>)}</dl>
     <p className="border-t px-3 py-2 text-[11px] text-muted-foreground"><span className="font-semibold text-destructive">*</span> Required · Gray value = hidden on Concur form</p>
     {selected && <FieldProperties row={selected.row} entityId={entityId} anchor={selected.anchor} onClose={() => setSelected(null)} />}

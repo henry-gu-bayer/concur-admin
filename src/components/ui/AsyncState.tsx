@@ -43,7 +43,7 @@ export function RetrievalProgress({
   const determinate = percent !== undefined;
   return (
     <div className="mb-3 rounded-md border bg-card px-3 py-2" role="status" aria-live="polite">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-primary">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span className="font-semibold text-foreground">{label}</span>
         {detail ? <span className="min-w-0 break-words text-muted-foreground">{detail}</span> : null}
         {elapsedMs === undefined ? null : (

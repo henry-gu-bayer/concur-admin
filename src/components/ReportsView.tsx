@@ -16,6 +16,7 @@ import type { TravelRequestCustomDisplayField } from './travelRequestFields';
 import type { EntriesResult, ExpenseAttendeeV4, ExpenseEntry, ExpenseReport, ExpenseReportV4, ExpenseV4, ReportCommentV4, ReportExceptionV4, ReportQuery, ReportSearchResult, TravelRequestExpectedExpenseV4, TravelRequestV4 } from '../types';
 import { reportV4OnlySections } from './reportV4Fields';
 import { expenseV4OnlySections } from './expenseV4Fields';
+import { ReceiptAnalysisPanel } from './ReceiptAnalysisPanel';
 import { useResolvedUserReferences } from './UserReferenceDetails';
 import countriesData from '../data/countries.json';
 import subdivisionsData from '../data/subdivisions.json';
@@ -958,7 +959,7 @@ export function ReportsView() {
                   onClick={filter.remove}
                   aria-label={`Remove ${filter.label} filter`}
                   title={`Remove ${filter.label} filter`}
-                  className="flex h-full w-7 items-center justify-center text-sm text-muted-foreground transition-colors hover:bg-primary/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="flex h-full w-7 items-center justify-center text-sm text-muted-foreground transition-colors hover:bg-action/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   ×
                 </button>
@@ -1423,7 +1424,7 @@ function ReportCard({
           </div>
           <p className="mt-1 break-all font-mono text-[11px] leading-4 text-muted-foreground">{report.ID}</p>
         </button>
-        <Button type="button" size="icon" variant="ghost" onClick={onOpen} loading={loading} aria-label="Open report" title="Open report" className="h-8 w-8 shrink-0 rounded-md border border-transparent text-muted-foreground hover:border-input hover:bg-primary/5 hover:text-primary">
+        <Button type="button" size="icon" variant="ghost" onClick={onOpen} loading={loading} aria-label="Open report" title="Open report" className="h-8 w-8 shrink-0 rounded-md border border-transparent text-muted-foreground hover:border-input hover:bg-action/5 hover:text-action">
           <ArrowSquareOutIcon className="h-4 w-4" aria-hidden="true" />
         </Button>
       </div>
@@ -1598,7 +1599,7 @@ function CollapsibleDetailSection({
         onClick={toggle}
         aria-expanded={open}
         aria-label={`${open ? 'Collapse' : 'Expand'} ${title}`}
-        className={`flex w-full items-center gap-2 px-3 py-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${blue ? 'hover:bg-primary/5' : 'hover:bg-accent/50'}`}
+        className={`flex w-full items-center gap-2 px-3 py-2 text-left transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${blue ? 'hover:bg-action/5' : 'hover:bg-accent/50'}`}
       >
         <svg className={`h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''} ${blue ? 'text-blue-700 dark:text-blue-300' : 'text-muted-foreground'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
           <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
@@ -1969,7 +1970,7 @@ function AttendeeRow({ attendee, attendeeNumber, attendeeTypeNameByCode }: {
             onClick={() => setOpen((value) => !value)}
             aria-expanded={open}
             aria-label={`${open ? 'Collapse' : 'Expand'} details for attendee ${attendeeNumber}`}
-            className="flex min-w-0 items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-foreground transition-colors hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <CaretRightIcon aria-hidden="true" size={12} className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
             <span className="truncate">{attendeeName(attendee)}</span>
@@ -2477,7 +2478,7 @@ function ReportDetailsPanel({
                   <button
                     type="button"
                     aria-label={`View profile for ${ownerName}`}
-                    className="rounded-sm text-left font-medium text-primary underline decoration-primary/40 underline-offset-2 [overflow-wrap:anywhere] hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="rounded-sm text-left font-medium text-action underline decoration-action/40 underline-offset-2 [overflow-wrap:anywhere] hover:text-action/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                     onClick={() => openUserProfile({ entityId, userId: ownerId, loginId: ownerLoginId, displayName: ownerName })}
                   >
                     {ownerName}
@@ -2534,12 +2535,7 @@ function ReportDetailsPanel({
                 {reportCommentsLoading ? 'Comments…' : `Comments${reportComments?.length ? ` (${reportComments.length})` : ''}`}
               </Button>
               {entriesResult ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={onViewEntries}
-                  className="bg-blue-600 text-white shadow-sm hover:bg-blue-700 active:bg-blue-800"
-                >
+                <Button type="button" size="sm" onClick={onViewEntries}>
                   View entries ({entriesResult.entries.length})
                 </Button>
               ) : (
@@ -2548,7 +2544,6 @@ function ReportDetailsPanel({
                   size="sm"
                   onClick={() => onRetrieveEntries(report)}
                   loading={entriesLoading}
-                  className="bg-blue-600 text-white shadow-sm hover:bg-blue-700 active:bg-blue-800"
                 >
                   {entriesLoading ? 'Loading…' : 'Retrieve entries'}
                 </Button>
@@ -2741,7 +2736,7 @@ function ReportImageViewer({
           >
             <p className="p-6 text-center text-sm text-muted-foreground">
               This browser cannot display the report image file.{' '}
-              <a href={imageUrl} target="_blank" rel="noreferrer" className="font-medium text-primary underline-offset-4 hover:underline">
+              <a href={imageUrl} target="_blank" rel="noreferrer" className="font-medium text-action underline-offset-4 hover:underline">
                 Open report image
               </a>
             </p>
@@ -3068,7 +3063,7 @@ function EntriesWorkspace({
                               type="button"
                               aria-label={`View entry ${typeLabel} details from date`}
                               onClick={selectEntry}
-                              className="shrink-0 whitespace-nowrap rounded-sm text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="shrink-0 whitespace-nowrap rounded-sm text-left transition-colors hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               {fmtDate(entry.TransactionDate) ?? '—'}
                             </button>
@@ -3112,7 +3107,7 @@ function EntriesWorkspace({
                               type="button"
                               aria-label={`View entry ${typeLabel} details from type`}
                               onClick={selectEntry}
-                              className="max-w-full truncate rounded-sm text-left font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="max-w-full truncate rounded-sm text-left font-medium text-foreground transition-colors hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               {typeLabel}
                             </button>
@@ -3120,7 +3115,7 @@ function EntriesWorkspace({
                               type="button"
                               aria-label={`View entry ${typeLabel} details from vendor`}
                               onClick={selectEntry}
-                              className="max-w-full truncate rounded-sm text-left text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="max-w-full truncate rounded-sm text-left text-muted-foreground transition-colors hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               {entry.VendorDescription ?? entry.VendorListItemName ?? '—'}
                             </button>
@@ -3132,7 +3127,7 @@ function EntriesWorkspace({
                               type="button"
                               aria-label={`View entry ${typeLabel} details from amount`}
                               onClick={selectEntry}
-                              className="max-w-full truncate rounded-sm text-right transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="max-w-full truncate rounded-sm text-right transition-colors hover:text-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               {fmtAmount(entry.TransactionAmount, entry.TransactionCurrencyCode)}
                             </button>
@@ -3219,6 +3214,8 @@ function EntryDetails({
   const [labelWidth, setLabelWidth] = useState(144);
   const [apiLabelWidth, setApiLabelWidth] = useState(180);
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
+  // The downloaded receipt itself, reused for AI analysis so the file is fetched once.
+  const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null);
   const [receiptContentType, setReceiptContentType] = useState('application/pdf');
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
@@ -3377,6 +3374,7 @@ function EntryDetails({
     let cancelled = false;
     let objectUrl: string | null = null;
     setReceiptUrl(null);
+    setReceiptBlob(null);
     setReceiptError(null);
     if (!entryId || !hasReceipt) {
       setReceiptLoading(false);
@@ -3392,6 +3390,7 @@ function EntryDetails({
         objectUrl = URL.createObjectURL(receipt.blob);
         setReceiptContentType(receipt.contentType);
         setReceiptUrl(objectUrl);
+        setReceiptBlob(receipt.blob);
       })
       .catch((err) => {
         if (!cancelled) setReceiptError(err instanceof Error ? err.message : String(err));
@@ -3532,6 +3531,12 @@ function EntryDetails({
           <div aria-label="Scrollable entry details" className="space-y-4 p-4 xl:min-h-0 xl:overflow-auto" style={detailWidthStyle(labelWidth)}>
           <FieldWidthControl value={labelWidth} onChange={setLabelWidth} />
           <ExpenseEntryFormSection key={`${reportId}-${expenseUuid ?? entryId}-${entityId}`} reportId={reportId} entry={entry} expense={expenseV4} entityId={entityId} />
+          {hasReceipt && (
+            <section aria-label="AI receipt analysis" className="rounded-md border bg-card px-3 py-2.5">
+              <h3 className="mb-1.5 text-[11px] font-semibold text-muted-foreground">AI receipt analysis</h3>
+              <ReceiptAnalysisPanel entry={entry} expenseV4={expenseV4} receiptBlob={receiptBlob} />
+            </section>
+          )}
           </div>
         )}
         detail={(
@@ -3720,7 +3725,7 @@ function ReceiptPreview({
             >
               <p className="p-4 text-sm text-muted-foreground">
                 This browser cannot display the receipt PDF.{' '}
-                <a href={receiptUrl} target="_blank" rel="noreferrer" className="font-medium text-primary underline-offset-4 hover:underline">
+                <a href={receiptUrl} target="_blank" rel="noreferrer" className="font-medium text-action underline-offset-4 hover:underline">
                   Open receipt
                 </a>
               </p>
@@ -3735,7 +3740,7 @@ function ReceiptPreview({
             </p>
             <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
               {loading
-                ? 'Retrieving the receipt PDF from Concur Image v1.'
+                ? 'Retrieving the receipt from Concur Image v1.'
                 : error || 'No receipt image was returned for this expense entry.'}
             </p>
           </div>

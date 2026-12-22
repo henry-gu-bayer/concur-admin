@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { listLogFiles, readLogEntries } from './apiLogs';
+import { handleListApiLogs, listLogFiles, parseApiLogSource, readLogEntries, resolveApiLogDirectory } from './apiLogs';
 import { logApiCall } from './logger';
 
 const directories: string[] = [];
@@ -83,5 +83,48 @@ describe('API log files', () => {
     }));
 
     expect(readLogEntries(directory, 'api.log')[0]).toMatchObject({ level: 'warn', responseStatus: 404 });
+  });
+
+  it('resolves the AI log directory independently of the active Concur entity', () => {
+    expect(parseApiLogSource('ai')).toBe('ai');
+    expect(parseApiLogSource('Concur')).toBe('concur');
+    expect(resolveApiLogDirectory('us-production', 'ai', '/tmp/logs')).toBe(join('/tmp/logs', 'ai'));
+    expect(resolveApiLogDirectory('us-production', 'concur', '/tmp/logs')).toBe(join('/tmp/logs', 'us-production'));
+  });
+
+  it('lists AI logs from logs/ai when source=ai', () => {
+    const root = logDirectory();
+    const previousLogDir = process.env.LOG_DIR;
+    process.env.LOG_DIR = root;
+    mkdirSync(join(root, 'us-uat'), { recursive: true });
+    mkdirSync(join(root, 'ai'), { recursive: true });
+    writeFileSync(join(root, 'us-uat', 'api.log'), `${JSON.stringify({ requestDateTime: '2026-08-05T09:00:00.000Z', url: '/concur' })}\n`);
+    writeFileSync(join(root, 'ai', 'api.log'), `${JSON.stringify({
+      requestDateTime: '2026-08-05T10:00:00.000Z',
+      url: 'https://chat.example.test/api/v2/chat/completions',
+      requestParams: '2 message(s), 100 chars, 3 image(s)',
+      responseBody: '[receipt-extract] response 12 chars',
+      responseStatus: 200,
+    })}\n`);
+
+    try {
+      const chunks: string[] = [];
+      handleListApiLogs({
+        writeHead() { /* no-op */ },
+        end(body) { if (body) chunks.push(body); },
+      }, 'us-uat', 'ai');
+
+      expect(JSON.parse(chunks.join(''))).toMatchObject({
+        source: 'ai',
+        files: [{ name: 'api.log' }],
+      });
+      expect(readLogEntries(resolveApiLogDirectory('us-uat', 'ai', root), 'api.log')[0]).toMatchObject({
+        url: 'https://chat.example.test/api/v2/chat/completions',
+        requestParams: '2 message(s), 100 chars, 3 image(s)',
+      });
+    } finally {
+      if (previousLogDir === undefined) delete process.env.LOG_DIR;
+      else process.env.LOG_DIR = previousLogDir;
+    }
   });
 });

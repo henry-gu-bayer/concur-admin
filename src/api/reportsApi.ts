@@ -416,7 +416,10 @@ async function fetchImageV1File(
       : 'Image v1 did not return an image URL for this report');
   }
   const response = await concurFetch(`/_receipt-file?url=${encodeURIComponent(sourceUrl)}`, {
-    headers: { Accept: 'application/pdf,application/octet-stream;q=0.9,*/*;q=0.8' },
+    // Concur returns the stored file as-is: a receipt is a PDF, but an entry
+    // that carried a phone photo comes back as JPEG/PNG. Accept both so the
+    // proxy does not have to renegotiate.
+    headers: { Accept: 'application/pdf,image/*,application/octet-stream;q=0.9,*/*;q=0.8' },
     signal,
   });
   if (!response.ok) {
@@ -424,12 +427,37 @@ async function fetchImageV1File(
     throw new Error(`${resourceLabel === 'entry' ? 'Receipt' : 'Report'} image download failed: HTTP ${response.status}${detail ? ` — ${detail.slice(0, 160)}` : ''}`);
   }
   const blob = await response.blob();
+  const declared = response.headers.get('content-type') || blob.type;
   return {
     id: (metadata.Id ?? metadata.ID ?? metadata.id)?.trim() || id,
     sourceUrl,
     blob,
-    contentType: response.headers.get('content-type') || blob.type || 'application/pdf',
+    contentType: await resolveReceiptContentType(blob, declared),
   };
+}
+
+/** Magic-byte check shared by the receipt type sniffer. */
+function startsWithBytes(bytes: Uint8Array, expected: number[], offset = 0): boolean {
+  if (bytes.length < offset + expected.length) return false;
+  return expected.every((value, index) => bytes[offset + index] === value);
+}
+
+/**
+ * Identify a receipt by its magic bytes. Image v1 sometimes reports
+ * `application/octet-stream` (or nothing at all) for a stored photo, and the
+ * preview would then hand a JPEG to the PDF reader. The bytes are authoritative;
+ * the declared type is kept only when they are unrecognisable.
+ */
+async function resolveReceiptContentType(blob: Blob, declared: string | null): Promise<string> {
+  const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+  if (startsWithBytes(header, [0x25, 0x50, 0x44, 0x46, 0x2d])) return 'application/pdf';
+  if (startsWithBytes(header, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (startsWithBytes(header, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (startsWithBytes(header, [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  if (startsWithBytes(header, [0x52, 0x49, 0x46, 0x46]) && startsWithBytes(header, [0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp';
+  if (startsWithBytes(header, [0x42, 0x4d])) return 'image/bmp';
+  const clean = declared?.split(';')[0].trim().toLowerCase();
+  return clean && clean !== 'application/octet-stream' ? clean : 'application/pdf';
 }
 
 export async function fetchExpenseEntryReceipt(entryId: string, signal?: AbortSignal): Promise<ExpenseEntryReceipt> {
