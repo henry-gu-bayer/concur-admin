@@ -177,22 +177,25 @@ function retryable(error: unknown): boolean {
   return error.status === undefined || error.status === 408 || error.status === 429 || error.status === 502 || error.status === 503 || error.status === 504;
 }
 
-/** Retries only transient upstream failures. The callback is responsible for refreshing a 401 once. */
+/**
+ * Retries only transient upstream failures. The callback is responsible for refreshing a 401 once.
+ *
+ * Persisting the job is bookkeeping, not part of the attempt: a failed write
+ * (a transient Windows rename rejection, a full disk) must not consume a retry
+ * or be reported as an upstream error. `writeFileAtomically` already retries the
+ * transient cases, so anything escaping it is reported as-is.
+ */
 export async function retryPage<T>(job: RetrievalJob, request: (attempt: number) => Promise<T>): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 5; attempt += 1) {
+    job.retryAttempt = attempt;
+    job.lastRequestStartedAt = new Date().toISOString();
+    job.lastHeartbeatAt = job.lastRequestStartedAt;
+    if (attempt) job.state = 'retrying';
+    writeRetrievalJob(job);
+    let result: T;
     try {
-      job.retryAttempt = attempt;
-      job.lastRequestStartedAt = new Date().toISOString();
-      job.lastHeartbeatAt = job.lastRequestStartedAt;
-      if (attempt) job.state = 'retrying';
-      writeRetrievalJob(job);
-      const result = await request(attempt);
-      job.retryAttempt = 0;
-      job.state = 'running';
-      job.lastError = undefined;
-      job.lastHeartbeatAt = new Date().toISOString();
-      return result;
+      result = await request(attempt);
     } catch (error) {
       lastError = error;
       if (!retryable(error) || attempt === 4) break;
@@ -204,7 +207,13 @@ export async function retryPage<T>(job: RetrievalJob, request: (attempt: number)
       job.lastHeartbeatAt = new Date().toISOString();
       writeRetrievalJob(job);
       await waitWithHeartbeat(job, retryAfter ?? backoff);
+      continue;
     }
+    job.retryAttempt = 0;
+    job.state = 'running';
+    job.lastError = undefined;
+    job.lastHeartbeatAt = new Date().toISOString();
+    return result;
   }
   throw lastError;
 }

@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRetrievalJob, profilePageSignal, retrievalIsStalled, retryPage, UpstreamPageError } from './retrievalJobs';
+import { setSnapshotRenameForTests } from './snapshotFiles';
 
 let dataDirectory: string;
 
@@ -12,6 +13,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setSnapshotRenameForTests();
   rmSync(dataDirectory, { recursive: true, force: true });
   vi.unstubAllEnvs();
 });
@@ -34,6 +36,22 @@ describe('profile retrieval safeguards', () => {
 
     expect(request).toHaveBeenCalledTimes(5);
     expect(job.retryAttempt).toBe(4);
+  });
+
+  it('reports a bookkeeping write failure as itself instead of masking it as an upstream error', async () => {
+    // The job write used to sit inside the retry `try`, so a failed snapshot
+    // write was caught as if the page request had failed: it consumed a retry
+    // and the caller saw "busy" instead of the real IO problem.
+    const job = createRetrievalJob('us-uat', 'active-users');
+    const request = vi.fn().mockRejectedValue(new UpstreamPageError('busy', 503));
+    let writes = 0;
+    setSnapshotRenameForTests((from, to) => {
+      writes += 1;
+      if (writes === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      renameSync(from, to);
+    });
+
+    await expect(retryPage(job, request)).rejects.toThrow(/ENOSPC/);
   });
 
   it('recognizes a missing heartbeat after 180 seconds', () => {
