@@ -48,7 +48,13 @@ describe('Spend Profiles browse index', () => {
     expect(querySpendProfilesBrowse(directory, generation, query({ includeOrphans: true, limit: 10 }))?.total).toBe(4);
   });
 
-  it('keeps a 343,000-record completed-snapshot query independent of total source-index size', async () => {
+  it('keeps a large completed-snapshot query independent of total source-index size', async () => {
+    // 100,000 records spans ~49 committed order pages, which is what this case
+    // needs: enough pages that a full scan would be caught, while the fixture
+    // costs seconds instead of the ~47 s a 343,000-record build took. The query
+    // itself is flat (measured 7-10 ms from 5,000 to 343,000 records), so the
+    // assertion below is about the access pattern, not about raw throughput.
+    const RECORDS = 100_000;
     const largeDirectory = mkdtempSync(join(tmpdir(), 'spend-profiles-browse-large-'));
     try {
       const fields = ['id', 'identityPresent', 'loginId'];
@@ -57,17 +63,19 @@ describe('Spend Profiles browse index', () => {
         identityPresent: 'true',
         loginId: `user-${profile.id.padStart(6, '0')}@example.com`,
       }));
-      for (let start = 0; start < 343_000; start += 5_000) {
-        writer.append(Array.from({ length: Math.min(5_000, 343_000 - start) }, (_, index) => ({ id: String(343_000 - start - index) })));
+      for (let start = 0; start < RECORDS; start += 5_000) {
+        writer.append(Array.from({ length: Math.min(5_000, RECORDS - start) }, (_, index) => ({ id: String(RECORDS - start - index) })));
       }
-      const largeGeneration = writer.finalize('2026-09-06T00:00:00.000Z', 3430).generation;
+      const largeGeneration = writer.finalize('2026-09-06T00:00:00.000Z', Math.ceil(RECORDS / 100)).generation;
       await buildSpendProfilesBrowseIndex(largeDirectory, 'performance', largeGeneration);
+      // Remove the source field index: the query must answer from the committed
+      // order pages and compact rows alone.
       unlinkSync(join(largeDirectory, 'generations', largeGeneration, 'indexes', 'loginId.ndjson'));
 
       const started = performance.now();
       const result = querySpendProfilesBrowse(largeDirectory, largeGeneration, query({ limit: 200 }));
       const elapsed = performance.now() - started;
-      expect(result).toMatchObject({ total: 343_000, provisional: false, orderingReady: true });
+      expect(result).toMatchObject({ total: RECORDS, provisional: false, orderingReady: true });
       expect(result?.rows).toHaveLength(200);
       expect(elapsed).toBeLessThan(500);
     } finally {
