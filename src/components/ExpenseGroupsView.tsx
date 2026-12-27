@@ -8,6 +8,8 @@ import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { TabPanel, Tabs } from './ui/Tabs';
 import { ErrorPanel, LoadingRows } from './ui/AsyncState';
+import { getActiveEntityId } from '../entities/entityStore';
+import { openConfigurationExport } from '../state/viewNavigation';
 
 /**
  * Expense Group Configurations (v3) — presented like Lists / list items.
@@ -627,6 +629,9 @@ function GroupRow({
         <tr>
           <td colSpan={5} className="border-t bg-muted/30 p-0">
             <div className="border-l-2 border-l-primary/40 px-4 py-3 sm:px-5">
+              <div className="mb-3 flex justify-end">
+                {group.ID && <Button size="sm" variant="outline" onClick={() => openConfigurationExport(getActiveEntityId(), group.ID!)}>Explore configuration</Button>}
+              </div>
               {/* Group meta */}
               <div className="mb-3 flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-muted-foreground">
                 {group.AttendeeListFormName && (

@@ -69,6 +69,7 @@ import {
   handleRefreshTravelProfiles,
 } from './server/concurTravelProfiles';
 import { handleSaeCheck } from './server/saeCheck';
+import { handleConfigurationExport } from './server/concurConfigurationExport';
 import {
   handleCancelReportBatch,
   handleDeleteAllReportResults,
@@ -199,7 +200,9 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
           res.end(JSON.stringify({ error: 'Invalid encoded path parameter' }));
           return;
         }
-        if (url.startsWith('/auth/token')) {
+        if (url.startsWith('/api/local/configuration-exports/')) {
+          void handleConfigurationExport(req, res, entityId);
+        } else if (url.startsWith('/auth/token')) {
           void handleTokenRequest(req, res);
         } else if (url === '/api/local/entities') {
           res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });

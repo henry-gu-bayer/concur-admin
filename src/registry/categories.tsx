@@ -1,3 +1,4 @@
+import { ConfigurationExportView } from '../components/ConfigurationExportView';
 import { CategoryDescriptor } from '../types';
 import { ApiLogsView } from '../components/ApiLogsView';
 import { ExpenseConfigView } from '../components/ExpenseConfigView';
@@ -48,6 +49,15 @@ export const categories: CategoryDescriptor[] = [
     render: () => <ExpenseConfigView />,
   },
 
+  {
+    id: 'configuration-export',
+    label: 'Configuration Export',
+    group: 'Foundation data',
+    summary: 'Discover group configuration, form fields and list dependencies, then export JSON.',
+    description: 'Select an expense group, inspect policies and expense types, discover Report Header and Expense Entry forms from verified reports, and export their field and list dependencies with coverage and source metadata. Background retrieval can be paused or resumed.',
+    icon: icons['configuration-export'],
+    render: ({ entityId }) => <ConfigurationExportView entityId={entityId} />,
+  },
   {
     id: 'locations',
     label: 'Locations',

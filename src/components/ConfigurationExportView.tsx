@@ -1,0 +1,198 @@
+import { FormFieldsTable, formLabel, formStatusLabel } from './ConfigurationFormFields';
+import { ConfigurationRelationships } from './ConfigurationRelationships';
+import countries from '../data/countries.json';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { changeExportRun, downloadConfiguration, getExportGroups, getExportListItems, getExportRun, getExportRuns, startExportRun } from '../api/configurationExportApi';
+import type { ConfigExportOptions, ConfigExportView, ConfigExportSummary, ConfigGroupChoice, ConfigListItemsPage, ConfigObject, ConfigObjectType, ConfigStatus } from '../configurationExportTypes';
+import { WorkspaceVisible } from '../state/workspaceVisibility';
+import { subscribeViewNavigation, takeConfigurationGroup } from '../state/viewNavigation';
+import { Button } from './ui/Button';
+import { Badge } from './ui/Badge';
+import { Input, Select } from './ui/Input';
+import { Modal } from './ui/Modal';
+import { Tabs } from './ui/Tabs';
+import { ResizableDetailLayout } from './ui/Resizable';
+import { ArrowClockwiseIcon, ArrowRightIcon, DownloadSimpleIcon, CircleNotchIcon } from './ui/icons';
+
+const TYPES: Record<ConfigObjectType, string> = { expenseGroup: 'Expense group', policy: 'Policy', expenseType: 'Expense type', paymentType: 'Payment type', attendeeType: 'Attendee type', form: 'Form', formField: 'Form field', list: 'List', listItem: 'List item' };
+const LABELS: Record<string, string> = { groupPolicy: 'Policy', groupPaymentType: 'Payment type', groupAttendeeType: 'Attendee type', policyExpenseType: 'Expense type', policyReportForm: 'Report header form', expenseTypeEntryForm: 'Expense entry form', formField: 'Form field', fieldList: 'List binding', connectedFieldParent: 'Connected field' };
+const running = (run: ConfigExportSummary | null) => !!run && ['running', 'pausing', 'cancelling'].includes(run.state);
+const statusTone = (status: ConfigStatus) => status === 'resolved' ? 'success' : status === 'conflict' ? 'destructive' : 'warning';
+const pretty = (value: unknown) => value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+const initialOptions: Omit<ConfigExportOptions, 'groupId'> = { lookbackDays: 90, maxUsers: 200, maxReports: 100, maxRequests: 1500, includeInactive: false, candidateCountry: '', candidateCompanyCode: '', scanReports: true, listItems: true, refresh: false, reportIds: [] };
+const TABS = [{ id: 'relationships', label: 'Relationships' }, { id: 'inventory', label: 'Inventory' }, { id: 'coverage', label: 'Coverage' }, { id: 'activity', label: 'Activity' }];
+
+function ObjectStatus({ status }: { status: ConfigStatus }) { return <Badge tone={statusTone(status)}>{status}</Badge>; }
+function ValueTable({ data }: { data: Record<string, unknown> }) {
+  return <dl className="divide-y divide-border text-xs">{Object.entries(data).filter(([, value]) => value !== undefined).map(([key, value]) => <div key={key} className="grid grid-cols-[minmax(90px,35%)_1fr] gap-3 py-2"><dt className="break-all text-muted-foreground">{key}</dt><dd className="min-w-0 break-words font-medium">{pretty(value)}</dd></div>)}</dl>;
+}
+function ObjectInspector({ object, run, entityId, onSelect }: { object: ConfigObject | undefined; run: ConfigExportView; entityId: string; onSelect: (key: string) => void }) {
+  const [items, setItems] = useState<ConfigListItemsPage | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [error, setError] = useState('');
+  const listId = object?.type === 'list' ? object.sourceIds.v4 : undefined;
+  useEffect(() => { setOffset(0); setItems(null); setError(''); }, [listId]);
+  useEffect(() => {
+    if (!listId) return;
+    let disposed = false;
+    getExportListItems(entityId, run.id, listId, offset).then(data => { if (!disposed) setItems(data); }).catch(err => { if (!disposed) setError(err.message); });
+    return () => { disposed = true; };
+  }, [entityId, run.id, listId, offset, run.itemCount]);
+  const byKey = useMemo(() => new Map(run.objects.map(item => [item.key, item])), [run.objects]);
+  const listBindings = useMemo(() => {
+    const index = new Map<string, ConfigObject[]>();
+    for (const edge of run.relationships) {
+      const list = byKey.get(edge.to);
+      if (edge.type !== 'fieldList' || !list) continue;
+      const bindings = index.get(edge.from) ?? [];
+      if (!bindings.includes(list)) bindings.push(list);
+      index.set(edge.from, bindings);
+    }
+    return index;
+  }, [byKey, run.relationships]);
+  if (!object) return <aside className="rounded-lg border bg-card p-5 text-sm text-muted-foreground">Select a configuration object to inspect its definition.</aside>;
+  const outgoing = run.relationships.filter(edge => edge.from === object.key);
+  const incoming = run.relationships.filter(edge => edge.to === object.key);
+  const form = object.type === 'form';
+  const formFields = outgoing.flatMap(edge => edge.type === 'formField' && byKey.has(edge.to) ? [byKey.get(edge.to)!] : []);
+  const counts = [['Policies', 'groupPolicy'], ['Payment Types', 'groupPaymentType'], ['Attendee Types', 'groupAttendeeType']];
+  const related = form ? outgoing.filter(edge => edge.type !== 'formField') : outgoing;
+  const formStatus = form ? formStatusLabel(object, incoming.find(edge => edge.status === 'partial')?.status) : null;
+  const gaps = run.gaps.filter(gap => gap.objectKey === object.key);
+  return <aside className="min-w-0 min-h-0 overflow-hidden rounded-lg border bg-card xl:flex xl:flex-col" aria-label="Configuration object details">
+    <div className="shrink-0 border-b px-4 py-4"><div className="flex items-center justify-between gap-2"><span className="text-xs font-medium text-muted-foreground">{form ? formLabel(object) : TYPES[object.type]}</span>{formStatus ? <Badge tone="warning">{formStatus}</Badge> : <ObjectStatus status={object.status} />}</div><h3 className="mt-1 break-words text-base font-semibold">{object.name}</h3></div>
+    <div className="space-y-5 p-4 xl:min-h-0 xl:flex-1 xl:overflow-auto" tabIndex={0}>
+      {object.type === 'expenseGroup' && <dl className="divide-y text-sm">{counts.map(([label, kind]) => <div key={kind} className="py-3 first:pt-0">
+        <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-semibold">{outgoing.filter(edge => edge.type === kind).length}</dd>
+      </div>)}</dl>}
+      <section><h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Source identifiers</h4>{Object.keys(object.sourceIds).length ? <ValueTable data={object.sourceIds} /> : <p className="text-xs text-muted-foreground">The API did not return a form ID.</p>}</section>
+      {!!gaps.length && <section className="rounded-md border border-warning/30 p-3 text-xs"><h4 className="font-semibold">Coverage notes</h4>{gaps.map(gap => <p key={gap.key} className="mt-1 text-muted-foreground">{gap.reason}</p>)}</section>}
+      {formStatus && <p className="text-xs text-muted-foreground">{formStatus === 'Form ID unverified' ? 'Field definitions may be available. The expense-type query did not return the form ID.' : formStatus === 'Assignment unverified' ? 'Report evidence or field metadata is available. Review the current assignment in Concur.' : 'Field metadata is incomplete for this form. Check the Coverage tab for details.'}</p>}
+      {form && <section><h4 className="mb-2 text-xs font-semibold">Form Fields ({formFields.length})</h4><FormFieldsTable fields={formFields} selectedKey={object.key} onSelect={onSelect} lists={key => listBindings.get(key) ?? []} /></section>}
+      {!!related.length && <section><h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Related configuration</h4><div className="space-y-1">{related.map((edge, index) => <button type="button" key={`${edge.to}-${index}`} className="flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs hover:bg-muted" onClick={() => onSelect(edge.to)}><span><span className="block text-[11px] text-muted-foreground">{LABELS[edge.type] ?? edge.type}{edge.level ? ` · Level ${edge.level}` : ''}</span><span className="font-medium">{byKey.get(edge.to)?.name ?? edge.to}</span></span><ArrowRightIcon size={15} /></button>)}</div></section>}
+      {!!incoming.length && <section><h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Used by</h4><div className="space-y-1">{incoming.map((edge, index) => <button type="button" key={`${edge.from}-${index}`} className="block w-full rounded-md border px-3 py-2 text-left text-xs hover:bg-muted" onClick={() => onSelect(edge.from)}>{byKey.get(edge.from)?.name ?? edge.from}<span className="ml-2 text-muted-foreground">{edge.status}</span></button>)}</div></section>}
+      <section><h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Definition</h4><ValueTable data={object.definition} /></section>
+      {listId && <section><h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">List items {items && `(${items.total})`}</h4>{error && <p role="alert" className="text-xs text-destructive">{error}</p>}{items ? <><div className="divide-y rounded-md border">{items.items.map(item => <div key={item.key} className="px-3 py-2 text-xs"><div className="font-medium" style={{ paddingLeft: Math.min(4, Math.max(0, Number(item.definition.level ?? 1) - 1)) * 12 }}>{item.name}</div><div className="break-all text-muted-foreground">Level {pretty(item.definition.level)} · Code {pretty(item.definition.code ?? item.definition.shortCode)} · {item.sourceIds.v4}</div>{item.definition.parentId != null && <div className="break-all text-muted-foreground">Parent {pretty(item.definition.parentId)}</div>}</div>)}</div><div className="mt-2 flex items-center justify-between"><Button size="sm" variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Previous</Button><span className="text-xs text-muted-foreground">{items.total ? offset + 1 : 0}–{Math.min(items.total, offset + 100)} of {items.total}</span><Button size="sm" variant="outline" disabled={offset + 100 >= items.total} onClick={() => setOffset(offset + 100)}>Next</Button></div></> : <p role="status" className="text-xs text-muted-foreground">Loading list items…</p>}</section>}
+      <details className="rounded-md border p-3"><summary className="cursor-pointer text-xs font-medium">Source metadata ({object.observations.length})</summary>{object.observations.map((observation, index) => <details key={index} className="mt-2 rounded-md border p-2"><summary className="cursor-pointer text-xs text-muted-foreground">{observation.source} · {new Date(observation.retrievedAt).toLocaleString()}</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all text-[11px]">{JSON.stringify(observation.data, null, 2)}</pre></details>)}</details>
+    </div>
+  </aside>;
+}
+
+function Inventory({ run, onSelect, selected }: { run: ConfigExportView; onSelect: (key: string) => void; selected: string }) {
+  const [type, setType] = useState('all'); const [query, setQuery] = useState(''); const [status, setStatus] = useState('all'); const [page, setPage] = useState(0);
+  const rows = run.objects.filter(obj => (type === 'all' || obj.type === type) && (status === 'all' || obj.status === status) && `${obj.name} ${Object.values(obj.sourceIds).join(' ')}`.toLowerCase().includes(query.toLowerCase())).sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
+  useEffect(() => setPage(0), [type, query, status]);
+  return <div className="min-w-0 rounded-lg border bg-card xl:flex xl:min-h-0 xl:flex-col"><div className="grid shrink-0 gap-2 border-b p-3 sm:grid-cols-[1fr_10rem_8rem]"><Input className="h-8" aria-label="Search inventory" placeholder="Search name or ID" value={query} onChange={event => setQuery(event.target.value)}/><Select className="h-8" aria-label="Object type" value={type} onChange={event => setType(event.target.value)}><option value="all">All objects</option>{Object.entries(TYPES).filter(([key]) => key !== 'listItem').map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select><Select className="h-8" aria-label="Object status" value={status} onChange={event => setStatus(event.target.value)}><option value="all">All statuses</option>{['resolved', 'partial', 'unresolved', 'conflict'].map(item => <option key={item}>{item}</option>)}</Select></div><div className="overflow-auto xl:min-h-0 xl:flex-1" tabIndex={0}><table className="w-full min-w-[31rem] text-left text-xs"><thead className="sticky top-0 bg-muted text-muted-foreground"><tr><th className="p-3">Name / ID</th><th className="p-3">Type</th><th className="p-3">Status</th></tr></thead><tbody className="divide-y">{rows.slice(page * 50, page * 50 + 50).map(item => <tr key={item.key} className={selected === item.key ? 'bg-primary/10' : 'hover:bg-muted/30'}><td className="p-3"><button className="text-left font-medium hover:underline" onClick={() => onSelect(item.key)}>{item.name}</button><div className="mt-1 max-w-[20rem] truncate font-mono text-[10px] text-muted-foreground">{Object.values(item.sourceIds).join(' · ')}</div></td><td className="p-3">{TYPES[item.type]}</td><td className="p-3"><ObjectStatus status={item.status}/></td></tr>)}</tbody></table>{!rows.length && <p className="p-5 text-sm text-muted-foreground">No matching objects</p>}</div><div className="flex shrink-0 items-center justify-between border-t p-2 text-xs text-muted-foreground"><span>{rows.length} objects</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button><Button size="sm" variant="outline" disabled={(page + 1) * 50 >= rows.length} onClick={() => setPage(page + 1)}>Next</Button></div></div></div>;
+}
+function Coverage({ run, onSelect }: { run: ConfigExportView; onSelect: (key: string) => void }) {
+  const [onlyGaps, setOnlyGaps] = useState(false); const map = new Map(run.objects.map(item => [item.key, item]));
+  const rows = run.assignments.filter(row => !onlyGaps || row.status !== 'resolved');
+  return <div className="min-h-0 overflow-auto rounded-lg border bg-card p-4" tabIndex={0}><h3 className="font-semibold">Assignment coverage</h3><p className="mt-1 text-xs text-muted-foreground">{run.assignmentsObserved} of {run.assignmentsExpected} expected assignments have sample evidence; {run.assignmentsEnriched} have v4 metadata. Observed assignments require verification against current administrative configuration.</p><label className="my-3 flex items-center gap-2 text-xs"><input type="checkbox" checked={onlyGaps} onChange={event => setOnlyGaps(event.target.checked)}/>Unresolved or unverified only</label><div className="overflow-x-auto"><table className="w-full min-w-[38rem] text-left text-xs"><thead className="bg-muted text-muted-foreground"><tr><th className="p-2">Policy</th><th className="p-2">Assignment</th><th className="p-2">Form</th><th className="p-2">Status / reason</th></tr></thead><tbody className="divide-y">{rows.map(row => <tr key={row.key}><td className="p-2"><button onClick={() => onSelect(row.policyKey)} className="font-medium hover:underline">{map.get(row.policyKey)?.name ?? row.policyKey}</button></td><td className="p-2">{row.expenseTypeKey ? map.get(row.expenseTypeKey)?.name : 'Report Header'}</td><td className="p-2">{row.formKeys.length ? row.formKeys.map(key => <button key={key} className="block text-action hover:underline" onClick={() => onSelect(key)}>{map.get(key)?.name ?? key}</button>) : '—'}</td><td className="p-2"><ObjectStatus status={row.status}/><p className="mt-1 text-muted-foreground">{row.reason}</p></td></tr>)}</tbody></table></div><h3 className="mb-2 mt-6 font-semibold">Dependency gaps ({run.gaps.length})</h3><div className="divide-y rounded-md border">{run.gaps.length ? run.gaps.map(gap => <div key={gap.key} className="p-3 text-xs"><div className="font-medium">{gap.stage}</div><p className="mt-1 text-muted-foreground">{gap.reason}</p>{gap.objectKey && <button className="mt-1 text-action hover:underline" onClick={() => onSelect(gap.objectKey!)}>Inspect object</button>}</div>) : <p className="p-3 text-xs text-muted-foreground">No dependency gaps recorded yet.</p>}</div></div>;
+}
+function Activity({ run }: { run: ConfigExportView }) {
+  const counters = [['Group users', `${run.usersChecked}/${run.usersTotal} checked · ${run.usersMatched} matched`], ['Reports', `${run.reportsListed} listed · ${run.reportsInspected} inspected · ${run.reportsAccepted} accepted`], ['Form assignments', `${run.assignmentsObserved}/${run.assignmentsExpected} observed · ${run.assignmentsEnriched} with metadata`], ['Lists', `${run.listsResolved}/${run.listsKnown} resolved · ${run.itemCount} items`], ['API tasks', `${run.requests}/${run.options.maxRequests} requests · ${run.pending} pending`]];
+  return <div className="min-h-0 overflow-auto rounded-lg border bg-card p-4" tabIndex={0}><h3 className="font-semibold">{run.stage}</h3><div className="mt-3 divide-y rounded-md border">{counters.map(([label, value]) => <div className="flex flex-wrap justify-between gap-2 px-3 py-2 text-xs" key={label}><span className="font-medium">{label}</span><span className="tabular-nums text-muted-foreground">{value}</span></div>)}</div><h3 className="mb-2 mt-5 font-semibold">Recent activity</h3><table className="w-full text-left text-xs"><thead className="bg-muted text-muted-foreground"><tr><th className="p-2">Time</th><th className="p-2">Stage</th><th className="p-2">Event</th></tr></thead><tbody className="divide-y">{[...run.events].reverse().map((event, index) => <tr key={`${event.time}-${index}`}><td className="whitespace-nowrap p-2 text-muted-foreground">{new Date(event.time).toLocaleTimeString()}</td><td className="p-2">{event.stage}</td><td className="p-2">{event.message}</td></tr>)}</tbody></table></div>;
+}
+
+export function ConfigurationExportView({ entityId }: { entityId: string }) {
+  const visible = useContext(WorkspaceVisible);
+  const [groups, setGroups] = useState<ConfigGroupChoice[]>([]); const [runs, setRuns] = useState<ConfigExportSummary[]>([]);
+  const [groupId, setGroupId] = useState(''); const [groupSearch, setGroupSearch] = useState(''); const [run, setRun] = useState<ConfigExportView | null>(null);
+  const [options, setOptions] = useState(initialOptions); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState('relationships'); const [selected, setSelected] = useState(''); const [exportOpen, setExportOpen] = useState(false); const [exportItems, setExportItems] = useState(true); const [evidence, setEvidence] = useState(false);
+  const [selectedRun, setSelectedRun] = useState('');
+  const optionsPanel = useRef<HTMLDetailsElement>(null);
+  const budgetInput = useRef<HTMLInputElement>(null);
+  const countryHint = useMemo(() => {
+    const name = groups.find(group => group.id === groupId)?.name.toLowerCase() ?? '';
+    return [...countries].sort((a, b) => b.name.length - a.name.length).find(country => name.endsWith(` ${country.name.toLowerCase()}`) || name === country.name.toLowerCase())?.code ?? '';
+  }, [groups, groupId]);
+  useEffect(() => { setOptions(previous => ({ ...previous, candidateCountry: countryHint, candidateCompanyCode: '' })); }, [countryHint, groupId]);
+  const refreshIndex = useCallback(async (refresh = false) => { const [groupData, runData] = await Promise.all([getExportGroups(entityId, refresh), getExportRuns(entityId)]); setGroups(groupData.groups); setRuns(runData.runs); }, [entityId]);
+  useEffect(() => { let cancelled = false; setLoading(true); refreshIndex().catch(err => { if (!cancelled) setError(err.message); }).finally(() => { if (!cancelled) setLoading(false); }); return () => { cancelled = true; }; }, [refreshIndex]);
+  useEffect(() => { if (!visible) return; const claim = () => { const id = takeConfigurationGroup(entityId); if (id) { setGroupSearch(''); setGroupId(id); setSelectedRun(''); setRun(null); setSelected(''); } }; claim(); return subscribeViewNavigation(claim); }, [entityId, visible]);
+  useEffect(() => {
+    const id = runs.find(item => item.id === selectedRun && item.groupId === groupId)?.id ?? runs.find(item => item.groupId === groupId)?.id;
+    if (!id) { setRun(null); return; }
+    let disposed = false;
+    const read = () => getExportRun(entityId, id).then(data => { if (!disposed) { setRun(current => current?.id === data.id && current.revision === data.revision && current.state === data.state ? current : data); setSelected(current => data.objects.some(item => item.key === current) ? current : data.objects.find(item => item.type === 'expenseGroup')?.key ?? ''); } }).catch(err => { if (!disposed) setError(err.message); });
+    void read(); const timer = window.setInterval(() => { if (visible) void read(); }, 2000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [entityId, groupId, runs, selectedRun, visible]);
+  const action = async (kind: 'pause' | 'cancel' | 'resume' | 'retry') => { if (!run) return; setError(''); setBusy(true); try { const data = await changeExportRun(entityId, run.id, kind, { maxReports: options.maxReports, maxRequests: options.maxRequests, maxUsers: options.maxUsers, lookbackDays: options.lookbackDays, listItems: options.listItems }); setRun(data); await refreshIndex(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } };
+  const retrieve = async (refresh: boolean) => { setError(''); setBusy(true); try { const data = await startExportRun(entityId, { ...options, groupId, refresh }); setRun(data); setSelectedRun(data.id); await refreshIndex(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } };
+  const reloadGroups = async () => { setBusy(true); setError(''); try { await refreshIndex(true); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } };
+  useEffect(() => { if (run) setOptions({ ...run.options }); }, [run?.id]); // Initialize editable limits for the selected saved run.
+  const choose = (key: string) => { setSelected(key); };
+  const inspect = (key: string) => { choose(key); setTab('inventory'); };
+  const selectedObject = run?.objects.find(item => item.key === selected);
+  const sortedGroups = useMemo(() => [...groups].sort((a, b) =>
+    a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id)
+  ), [groups]);
+  const term = groupSearch.trim().toLowerCase();
+  const filteredGroups = sortedGroups.filter(group => group.name.toLowerCase().includes(term) || group.id.toLowerCase().includes(term));
+  const selectGroup = (id: string) => {
+    setGroupSearch('');
+    if (id === groupId) return;
+    setGroupId(id);
+    setSelectedRun('');
+    setRun(null);
+    setSelected('');
+  };
+  const matches = runs.filter(item => item.groupId === groupId);
+  const budgetPaused = run?.state === 'paused' && run.requests >= run.options.maxRequests;
+  const budgetNeedsIncrease = budgetPaused && options.maxRequests <= run.requests;
+  const partial = !!run && (run.gapCount > 0 || run.pending > 0 || run.assignments.some(row => row.status !== "resolved"));
+  const handleDownload = async () => { if (!run) return; setBusy(true); setError(''); try { const blob = await downloadConfiguration(entityId, run, exportItems, evidence); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `concur-${run.groupName.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-configuration-${run.startedAt.slice(0, 10)}.json`; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); setExportOpen(false); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } };
+  return <section className="flex min-w-0 min-h-0 flex-col gap-3 xl:h-full" aria-label="Configuration export workspace">
+    <div className="shrink-0 space-y-2 rounded-lg border bg-card p-3">
+      <div className="flex flex-wrap items-end gap-2"><div className="relative min-w-[10rem] flex-1" onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setGroupSearch('');
+      }} onKeyDown={event => {
+        if (event.key === 'Escape') { setGroupSearch(''); event.currentTarget.querySelector('input')?.focus(); }
+      }}>
+        <label htmlFor="config-group-search" className="mb-1 block text-xs font-medium">Find expense group</label>
+        <Input id="config-group-search" type="search" value={groupSearch} onChange={event => setGroupSearch(event.target.value)}
+          placeholder="Search by name or ID" onKeyDown={event => {
+            if (event.key === 'Enter' && term && filteredGroups.length) selectGroup(filteredGroups[0].id);
+            if (event.key === 'ArrowDown' && term) {
+              event.preventDefault();
+              event.currentTarget.parentElement?.querySelector('button')?.focus();
+            }
+          }} />
+        {term && <div className="absolute inset-x-0 top-full z-20 mt-1 rounded-md border bg-card shadow-lg">
+          <div role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
+            {loading ? 'Loading groups…' : filteredGroups.length ? `${filteredGroups.length} matching groups` : 'No matching expense groups'}
+          </div>
+          <div className="max-h-60 overflow-auto" role="group" aria-label="Matching expense groups">
+            {filteredGroups.map(group => <button key={group.id} type="button" onMouseDown={event => event.preventDefault()} onClick={() => selectGroup(group.id)}
+              className="block w-full break-words px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent">
+              {group.name}<span className="block break-all font-mono text-[10px] text-muted-foreground">{group.id}</span>
+            </button>)}
+          </div>
+        </div>}
+      </div>
+      <div className="min-w-0 flex-[2] basis-52">
+        <label htmlFor="config-group" className="mb-1 block text-xs font-medium">Expense group</label>
+        <Select id="config-group" value={groupId} onChange={event => selectGroup(event.target.value)}>
+          <option value="">{loading ? 'Loading local groups…' : 'Select expense group'}</option>
+          {sortedGroups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+        </Select>
+      </div>
+      <Button variant="outline" size="md" loading={busy} title="Retrieve expense groups" aria-label="Retrieve expense groups" onClick={reloadGroups}><ArrowClockwiseIcon size={18}/></Button><Button disabled={!groupId || running(run)} loading={busy} onClick={() => retrieve(!!run)}>{run ? 'Refresh from API' : 'Retrieve configuration'}</Button><Button variant="outline" disabled={!run || running(run)} onClick={() => { setExportItems(run?.options.listItems ?? true); setExportOpen(true); }}><DownloadSimpleIcon size={16}/>Export JSON</Button></div>
+      <details ref={optionsPanel} className="text-xs"><summary className="cursor-pointer font-medium text-muted-foreground">Retrieval options</summary><p className="mt-2 text-muted-foreground">For a first pass, start with active users, 90 days, 200 users, 100 reports and a 1,500-request budget. Clear Include all List Items to retrieve definitions only. Add list items later with Resume or Scan remaining.</p><div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{([['lookbackDays', 'Report lookback (days)'], ['maxUsers', 'Maximum users to check'], ['maxReports', 'Maximum reports'], ['maxRequests', 'API request budget']] as const).map(([key, label]) => <label key={key} className="space-y-1"><span className="block">{label}</span><Input ref={key === "maxRequests" ? budgetInput : undefined} type="number" min={1} max={{ lookbackDays: 3650, maxUsers: 100000, maxReports: 5000, maxRequests: 1000000 }[key]} value={options[key]} onChange={event => setOptions(previous => ({ ...previous, [key]: Number(event.target.value) }))}/></label>)}<label className="space-y-1"><span className="block">Candidate country (ISO code)</span><Input value={options.candidateCountry} maxLength={2} onChange={event => setOptions(previous => ({ ...previous, candidateCountry: event.target.value.toUpperCase() }))} placeholder="All countries"/></label><label className="space-y-1"><span className="block">Candidate company code</span><Input value={options.candidateCompanyCode} onChange={event => setOptions(previous => ({ ...previous, candidateCompanyCode: event.target.value }))} placeholder="All companies"/></label><label className="flex items-center gap-2"><input type="checkbox" checked={options.scanReports} onChange={event => setOptions(previous => ({ ...previous, scanReports: event.target.checked }))}/>Scan user reports</label><label className="flex items-center gap-2"><input type="checkbox" checked={options.includeInactive} onChange={event => setOptions(previous => ({ ...previous, includeInactive: event.target.checked }))}/>Include inactive users</label><label className="flex items-center gap-2"><input type="checkbox" checked={options.listItems} onChange={event => setOptions(previous => ({ ...previous, listItems: event.target.checked }))}/>Include all List Items</label><label className="space-y-1"><span className="block">Known Report IDs (optional)</span><Input value={options.reportIds.join(', ')} placeholder="ID, ID…" onChange={event => setOptions(previous => ({ ...previous, reportIds: event.target.value.split(',').map(id => id.trim()) }))}/></label></div><p className="mt-2 text-muted-foreground">Form scope: Report Header and Expense Entry. Expense-type API overrides supplement missing samples when available. Country and company code select candidates only; group membership is verified via the API. Country uses the Spend Profile snapshot (AT for Austria). Leave company code blank unless you want to narrow the candidates. Use Known Report IDs to supply samples directly. Refresh from API starts a new run. Resume continues the selected run with its saved scope and any increased limits.</p></details>
+      {!!groupId && !run && (options.candidateCountry || options.candidateCompanyCode) && <p className="text-xs text-muted-foreground">Candidate filter: {options.candidateCountry || "All countries"}{options.candidateCompanyCode ? ` · Company ${options.candidateCompanyCode}` : ""}. Change in Retrieval options.</p>}
+      {run && <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs"><Badge tone={running(run) ? 'primary' : run.state === 'finished' ? 'success' : 'warning'} dot>{run.state}</Badge>{running(run) && <CircleNotchIcon size={15} className="animate-spin text-primary"/>}<span className="font-medium">{run.stage}</span><span className="text-muted-foreground">· {run.assignmentsObserved}/{run.assignmentsExpected} observed · {run.assignmentsEnriched} with metadata · {run.listsResolved}/{run.listsKnown} lists · {run.requests}/{run.options.maxRequests} requests</span><div className="ml-auto flex flex-wrap items-center gap-2">{matches.length > 1 && <Select aria-label="Saved run" className="h-8 max-w-[14rem]" value={run.id} onChange={event => setSelectedRun(event.target.value)}>{matches.map(item => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString()} · {item.id === run.id ? run.state : item.state}</option>)}</Select>}{running(run) ? <><Button size="sm" variant="outline" disabled={run.state !== 'running' || busy} onClick={() => action('pause')}>Pause</Button><Button size="sm" variant="outline" disabled={busy || run.state === 'cancelling'} onClick={() => action('cancel')}>Cancel</Button></> : <><Button size="sm" variant="outline" loading={busy} disabled={budgetNeedsIncrease} onClick={() => action('resume')}>{run.state === 'finished' ? 'Scan remaining' : 'Resume'}</Button>{run.gaps.some(gap => gap.retryable) && <Button size="sm" variant="outline" disabled={busy || budgetNeedsIncrease} onClick={() => action('retry')}>Retry failed</Button>}</>}</div></div>}
+      {budgetPaused && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <p>API request limit reached. Increase the budget to resume from saved results.</p>
+        <Button variant="outline" size="sm" onClick={() => { if (optionsPanel.current) optionsPanel.current.open = true; budgetInput.current?.focus(); }}>Edit request budget</Button>
+      </div>}
+      {run?.state === 'paused' && !budgetPaused && <p role="status" className="text-xs text-muted-foreground">Run paused. Select Resume to continue from the saved checkpoint.</p>}
+      {error && <p className="rounded-md border border-destructive/30 p-2 text-xs text-destructive" role="alert">{error}</p>}
+    </div>
+    {run ? <><div className="shrink-0 overflow-x-auto"><Tabs tabs={TABS} active={tab} onChange={setTab}/></div>{(tab === 'relationships' || tab === 'inventory') ? <ResizableDetailLayout label="Resize configuration details" initialListPercent={66} maxListPercent={78} minListWidth={460} minDetailWidth={240} list={tab === 'relationships' ? <ConfigurationRelationships key={run.id} run={run} selectedKey={selected} onSelect={choose}/> : <Inventory run={run} selected={selected} onSelect={choose}/>} detail={<ObjectInspector object={selectedObject} run={run} entityId={entityId} onSelect={choose}/>}/> : tab === 'coverage' ? <Coverage run={run} onSelect={inspect}/> : <Activity run={run}/>}</> : <div className="flex min-h-[12rem] flex-1 items-center justify-center rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground"><div><h3 className="font-semibold text-foreground">{groupId ? 'Ready to retrieve configuration' : 'Select an expense group'}</h3><p className="mt-2">{groups.length ? 'Explore policies, forms, fields and lists in one configuration workspace.' : 'Retrieve the expense group catalogue to begin.'}</p></div></div>}
+    <Modal open={exportOpen} onClose={() => setExportOpen(false)} title="Export configuration JSON" description="Review the selected revision and its coverage." footer={<><Button variant="outline" onClick={() => setExportOpen(false)}>Cancel</Button><Button loading={busy} onClick={handleDownload}>{partial ? 'Export partial configuration' : 'Download JSON'}</Button></>}>
+      {run && <div className="space-y-3 text-sm"><p className="font-semibold">{run.groupName} · Revision {run.revision}</p><p className="text-xs text-muted-foreground">{run.objectCount} objects · {run.assignmentsObserved}/{run.assignmentsExpected} observed assignments · {run.itemCount} list items. Current administrative assignments require review.</p>{partial && <p className="rounded-md border border-warning/40 p-3 text-xs">This package contains unverified assignments or retrieval gaps. Coverage details are included in the JSON.</p>}<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={exportItems} disabled={!run.options.listItems} onChange={event => setExportItems(event.target.checked)}/>Include retrieved list items</label><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={evidence} onChange={event => setEvidence(event.target.checked)}/>Include source report/expense IDs</label></div>}
+    </Modal>
+  </section>;
+}

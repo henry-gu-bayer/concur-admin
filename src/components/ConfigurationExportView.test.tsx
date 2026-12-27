@@ -1,0 +1,142 @@
+import { cleanup, render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { relationshipsOf } from './configurationRelationshipsModel';
+import { ConfigurationExportView } from './ConfigurationExportView';
+import type { ConfigExportView, ConfigObject, ConfigObjectType } from '../configurationExportTypes';
+
+const { getExportGroups, getExportRuns, getExportRun, downloadConfiguration } = vi.hoisted(() => ({ getExportGroups: vi.fn(), getExportRuns: vi.fn(), getExportRun: vi.fn(), downloadConfiguration: vi.fn() }));
+vi.mock('../api/configurationExportApi', () => ({ getExportGroups, getExportRuns, getExportRun, downloadConfiguration, changeExportRun: vi.fn(), startExportRun: vi.fn(), getExportListItems: vi.fn(async () => ({ items: [], total: 0 })) }));
+const object = (key: string, type: ConfigObjectType, name: string): ConfigObject => ({ key, type, name, sourceIds: { v4: key }, definition: {}, observations: [], status: 'resolved' });
+const run: ConfigExportView = {
+  id: 'run', entityId: 'us-uat', groupId: 'g', groupName: 'Bayer Austria', state: 'finished', startedAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:01:00Z', revision: 3,
+  options: { groupId: 'g', lookbackDays: 90, maxUsers: 200, maxReports: 100, maxRequests: 1500, includeInactive: false, candidateCountry: 'AT', candidateCompanyCode: '', scanReports: true, listItems: true, refresh: false, reportIds: [] },
+  stage: 'Validation', requests: 8, usersChecked: 1, usersTotal: 1, usersMatched: 1, reportsListed: 1, reportsInspected: 1, reportsAccepted: 1, pending: 0,
+  assignmentsExpected: 2, assignmentsObserved: 1, assignmentsEnriched: 2, listsKnown: 1, listsResolved: 1, itemCount: 0, gapCount: 1, objectCount: 5,
+  objects: [object('group', 'expenseGroup', 'Bayer Austria'), object('policy', 'policy', 'Austria Policy'), object('form', 'form', 'Entry Form'), object('field', 'formField', 'Cost Center'), object('list', 'list', 'Cost Centers')],
+  relationships: [{ from: 'group', to: 'policy', type: 'groupPolicy', source: 'v3', status: 'resolved' }, { from: 'policy', to: 'form', type: 'policyReportForm', source: 'v4', status: 'partial' }, { from: 'form', to: 'field', type: 'formField', source: 'v4', status: 'resolved' }, { from: 'field', to: 'list', type: 'fieldList', source: 'v4', status: 'resolved' }],
+  assignments: [{ key: 'assignment', policyKey: 'policy', formKeys: ['form'], status: 'partial', reason: 'Form ID requires verification', metadataOnly: true }],
+  gaps: [{ key: 'missing', objectKey: 'form', stage: 'Form fields', reason: 'Form name unverified', retryable: false }], events: [{ time: '2026-12-24T00:01:00Z', stage: 'Validation', message: 'Collection finished' }],
+};
+beforeEach(() => { getExportGroups.mockResolvedValue({ groups: [{ id: 'g', name: 'Bayer Austria' }] }); getExportRuns.mockResolvedValue({ runs: [run] }); getExportRun.mockResolvedValue(run); });
+afterEach(cleanup);
+describe('Configuration Export workspace', () => {
+  it('sorts groups and shows live name and ID matches without changing the selected group until chosen', async () => {
+    const user = userEvent.setup();
+    getExportGroups.mockResolvedValue({ groups: [{ id: 'z', name: 'Zurich' }, { id: 'g', name: 'Bayer Austria' }, { id: 'a-42', name: 'Amsterdam' }] });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Zurich' });
+    const select = screen.getByRole('combobox', { name: 'Expense group' });
+    expect(within(select).getAllByRole('option').slice(1).map(option => option.textContent)).toEqual(['Amsterdam', 'Bayer Austria', 'Zurich']);
+    const search = screen.getByRole('searchbox', { name: 'Find expense group' });
+    await user.type(search, 'austria');
+    await user.click(screen.getByRole('button', { name: /Bayer Austria/ }));
+    expect(select).toHaveValue('g');
+    await user.type(search, 'missing');
+    expect(screen.getByText('No matching expense groups')).toBeVisible();
+    expect(select).toHaveValue('g');
+    await user.clear(search);
+    await user.type(search, 'A-42{Enter}');
+    expect(select).toHaveValue('a-42');
+    expect(search).toHaveValue('');
+  });
+  it('groups object types and connects the selected expense type to its own entry form', async () => {
+    const user = userEvent.setup();
+    getExportRun.mockResolvedValue({ ...run,
+      objects: [...run.objects, object('cash', 'paymentType', 'Cash'), object('guest', 'attendeeType', 'Business Guest'), object('hotel', 'expenseType', 'Hotel'), object('mileage', 'expenseType', 'Mileage'), object('hotel-form', 'form', 'Hotel Entry'), object('mileage-form', 'form', 'Mileage Entry')],
+      relationships: [...run.relationships,
+        { from: 'group', to: 'cash', type: 'groupPaymentType', status: 'resolved' },
+        { from: 'group', to: 'guest', type: 'groupAttendeeType', status: 'resolved' },
+        { from: 'policy', to: 'hotel', type: 'policyExpenseType', status: 'resolved' },
+        { from: 'policy', to: 'mileage', type: 'policyExpenseType', status: 'resolved' },
+        { from: 'hotel', to: 'hotel-form', type: 'expenseTypeEntryForm', policyKey: 'policy', status: 'partial' },
+        { from: 'mileage', to: 'mileage-form', type: 'expenseTypeEntryForm', policyKey: 'policy', status: 'resolved' },
+      ],
+    });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = within(await screen.findByLabelText('Configuration relationships'));
+    await user.click(graph.getByRole('tab', { name: /Payment Types/ }));
+    expect(graph.getByRole('button', { name: /Cash/ })).toBeVisible();
+    await user.click(graph.getByRole('tab', { name: /Attendee Types/ }));
+    expect(graph.getByRole('button', { name: /Business Guest/ })).toBeVisible();
+    await user.click(graph.getByRole('tab', { name: /Policies/ }));
+    const entries = within(graph.getByRole('table', { name: 'Expense Types and Entry Forms' }));
+    const hotel = within(entries.getByRole('row', { name: /Hotel Entry/ }));
+    expect(hotel.getByRole('button', { name: 'Hotel' })).toBeVisible();
+    await user.click(hotel.getByRole('button', { name: /Hotel Entry/ }));
+    expect(hotel.getByRole('button', { name: /Hotel Entry/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(entries.getByRole('button', { name: /Mileage Entry/ })).toHaveAttribute('aria-expanded', 'false');
+    await user.click(graph.getByRole('tab', { name: /Lists/ }));
+    await user.click(graph.getByRole('button', { name: /Cost Centers/ }));
+    expect(graph.getByRole('table', { name: 'List usage' })).toHaveTextContent('Cost Center');
+  });
+  it('shows all entry fields in sequence, including fields without lists, and keeps them visible when inspecting a field', async () => {
+    const user = userEvent.setup();
+    getExportRun.mockResolvedValue({ ...run,
+      objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
+        { ...object('entry', 'form', 'Hotel Entry'), definition: { formType: 'expenseEntry' } },
+        { ...object('amount', 'formField', 'Amount'), definition: { fieldSequence: 2, isRequired: false, dataType: 'Decimal', controlType: 'Edit' } },
+        { ...object('date', 'formField', 'Date'), definition: { Sequence: '1', Required: 'Y' } }],
+      relationships: [...run.relationships,
+        { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
+        { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'resolved' },
+        { from: 'entry', to: 'amount', type: 'formField', source: 'v4', status: 'resolved' },
+        { from: 'entry', to: 'date', type: 'formField', source: 'v1.1', status: 'resolved' }],
+    });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = within(await screen.findByLabelText('Configuration relationships'));
+    await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
+    expect(graph.getAllByRole('button', { name: /^(Date|Amount)$/ }).map(node => node.textContent)).toEqual(['Date', 'Amount']);
+    const fields = within(graph.getByRole('table', { name: 'Form fields' }));
+    expect(fields.getByRole('row', { name: /Amount/ })).toHaveTextContent('EditDecimalNo');
+    expect(fields.getByRole('row', { name: /Date/ })).toHaveTextContent('Yes');
+    await user.click(graph.getByRole('button', { name: 'Amount' }));
+    expect(graph.getByRole('button', { name: 'Date' })).toBeVisible();
+  });
+  it('traces both paths to one list without including another policy’s assignment for the same type', () => {
+    const data: ConfigExportView = { ...run,
+      objects: [...run.objects, object('p2', 'policy', 'Other'), object('hotel', 'expenseType', 'Hotel'),
+        object('entry', 'form', 'Travel'), object('f2', 'formField', 'Cost Center'), object('other', 'form', 'Other form')],
+      relationships: [...run.relationships,
+        { from: 'group', to: 'p2', type: 'groupPolicy', source: 'v3', status: 'resolved' },
+        { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
+        { from: 'p2', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
+        { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'partial' },
+        { from: 'hotel', to: 'other', type: 'expenseTypeEntryForm', policyKey: 'p2', source: 'v3', status: 'partial' },
+        { from: 'entry', to: 'f2', type: 'formField', source: 'v4', status: 'resolved' },
+        { from: 'f2', to: 'list', type: 'fieldList', source: 'v4', status: 'resolved' },
+      ],
+    };
+    const model = relationshipsOf(data);
+    expect(model.allLists).toHaveLength(1);
+    const refs = model.usage.get('list')!;
+    expect(refs.map(ref => [ref.assignment.policy.key, ref.assignment.form?.key, ref.field.key]))
+      .toEqual([['policy', 'form', 'field'], ['policy', 'entry', 'f2']]);
+  });
+  it('navigates configuration relationships and shows coverage before export', async () => {
+    const user = userEvent.setup();
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = await screen.findByLabelText('Configuration relationships');
+    expect(within(graph).getByRole('button', { name: /Austria Policy/ })).toHaveAttribute('aria-expanded', 'true');
+    await user.click(within(graph).getByRole('button', { name: /Entry Form/ }));
+    const headerFields = within(graph).getByRole('table', { name: 'Form fields' });
+    expect(within(headerFields).getByRole('button', { name: 'Cost Centers' })).toBeVisible();
+    await user.click(within(graph).getByRole('button', { name: /^Cost Center$/ }));
+    const inspector = screen.getByRole('complementary', { name: 'Configuration object details' });
+    expect(within(inspector).getByRole('heading', { name: 'Cost Center' })).toBeInTheDocument();
+    await user.click(within(inspector).getByRole('button', { name: /Cost Centers/ }));
+    await waitFor(() => expect(within(inspector).getByRole('heading', { name: 'Cost Centers' })).toBeInTheDocument());
+    await user.click(screen.getByRole('tab', { name: 'Coverage' }));
+    expect(screen.getByText(/2 have v4 metadata/)).toBeVisible();
+    expect(screen.getByText('Form ID requires verification')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Export JSON' }));
+    expect(screen.getByRole('dialog', { name: 'Export configuration JSON' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Export partial configuration' })).toBeVisible();
+  });
+});
