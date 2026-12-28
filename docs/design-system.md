@@ -103,7 +103,11 @@ and the `concur-correlationid` response header.
     `api.1.log → api.2.log`, … keeping at most 5 archives. `logs/` is git-ignored.
 - **Terminal:** writes the same entries as the file, using `console.log` for info,
   `console.warn` for warnings, and `console.error` for errors. The concise line is
-  `[<entity-id>] <LEVEL> GET <url> → <status> <ms>ms corr=<id>`.
+  `[<entity-id>] <LEVEL> GET <url> → <status> <ms>ms`. The correlation id is kept in the
+  JSONL entry (grep it when Concur support asks) but is no longer echoed to the terminal.
+  Warnings print in yellow and errors in bright red, but only to a real terminal:
+  redirected output, CI logs, and the test runner stay plain text. `NO_COLOR` opts out;
+  `FORCE_COLOR` overrides and takes precedence.
 - **Level:** driven by `LOG_LEVEL` in `.env`. `debug` keeps every entry and also dumps
   its full masked JSON to the terminal; `info` keeps successful calls plus warnings and
   errors; `warn` keeps HTTP 4xx calls and errors; `error` keeps HTTP 5xx and transport

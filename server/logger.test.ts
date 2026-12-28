@@ -290,8 +290,11 @@ describe('terminal output', () => {
       responseTimeMs: 12,
     }, directory);
 
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[us-uat\] \d{2}:\d{2}:\d{2} INFO GET https:\/\/us\.example\.test\/profile → 200 12ms corr=abc$/));
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[us-uat\] \d{2}:\d{2}:\d{2} INFO GET https:\/\/us\.example\.test\/profile → 200 12ms$/));
     expect(log.mock.calls.flat().join('\n')).not.toMatch(/\[concur:(auth|api)\]/);
+    // The correlation id stays in the JSONL entry for support escalation, but is
+    // no longer echoed to the terminal.
+    expect(log.mock.calls.flat().join('\n')).not.toContain('corr=');
   });
 
   it('prefixes token-exchange lines with the entity name instead of concur:auth', () => {
@@ -337,6 +340,35 @@ describe('terminal output', () => {
     expect(log).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[eu-production\] \d{2}:\d{2}:\d{2} WARN GET /));
     expect(error).toHaveBeenCalledWith(expect.stringMatching(/^\[eu-production\] \d{2}:\d{2}:\d{2} ERROR GET /));
+  });
+
+  it('colours only warnings and errors, and only for a real terminal', () => {
+    vi.stubEnv('LOG_LEVEL', 'info');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const directory = logDirectory();
+    const call = (status: number) => logApiCall('us-uat', {
+      method: 'GET', url: 'https://us.example.test/profile', requestHeaders: {}, requestBody: '',
+      response: { status, headers: {}, body: '{}' }, responseTimeMs: 5,
+    }, directory);
+
+    vi.stubEnv('FORCE_COLOR', '1');
+    call(200); call(404); call(503);
+    // INFO stays plain so the common case does not look like an alert.
+    expect(log.mock.calls[0][0]).not.toMatch(/\u001b\[/);
+    expect(warn.mock.calls[0][0]).toMatch(/^\u001b\[93m/);
+    expect(error.mock.calls[0][0]).toMatch(/^\u001b\[91m/);
+    // Every coloured line is reset, so the colour cannot bleed into the next one.
+    expect(warn.mock.calls[0][0].endsWith('\u001b[0m')).toBe(true);
+    expect(error.mock.calls[0][0].endsWith('\u001b[0m')).toBe(true);
+
+    log.mockClear(); warn.mockClear(); error.mockClear();
+    vi.stubEnv('FORCE_COLOR', '');
+    vi.stubEnv('NO_COLOR', '1');
+    call(200); call(404); call(503);
+    // Captured or opted-out output stays plain, so logs and assertions read cleanly.
+    for (const spy of [log, warn, error]) expect(spy.mock.calls[0][0]).not.toMatch(/\u001b\[/);
   });
 
   it('keeps file and terminal output disabled when LOG_LEVEL is silent', () => {

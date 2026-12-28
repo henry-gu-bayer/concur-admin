@@ -11,6 +11,8 @@ logs/
 # Dependencies / build
 node_modules/
 dist/
+# tsc -b incremental state; machine-specific and rewritten on every build.
+*.tsbuildinfo
 .DS_Store
 /data/
 docs/superpowers

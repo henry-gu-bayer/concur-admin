@@ -287,16 +287,52 @@ function persistAppLog(record: Record<string, unknown>, rootDirectory?: string):
   }
 }
 
+/**
+ * The terminal line keeps the operator-facing summary only. The correlation id
+ * is deliberately left out: it is a support-escalation handle, not something an
+ * operator reads at a glance, and it made every line long enough to wrap. It is
+ * still written to the JSONL entry, so it is one grep away when Concur asks for it.
+ */
 function terminalLine(entityId: string, entry: ApiCallLog): string {
-  const corr = entry.correlationId ? ` corr=${entry.correlationId}` : '';
   const time = formatClock(entry.requestDateTime);
-  return `[${entityId}] ${time} ${entry.level.toUpperCase()} ${entry.method} ${entry.url} → ${entry.responseStatus} ${entry.responseTimeMs}ms${corr}`;
+  return `[${entityId}] ${time} ${entry.level.toUpperCase()} ${entry.method} ${entry.url} → ${entry.responseStatus} ${entry.responseTimeMs}ms`;
+}
+
+/**
+ * Severity colour for the terminal. Bright red/yellow are used instead of the
+ * standard 31/33 because those are dim on the dark themes most terminals use.
+ */
+const ANSI_RED = '\u001b[91m';
+const ANSI_YELLOW = '\u001b[93m';
+const ANSI_RESET = '\u001b[0m';
+
+/**
+ * Colour only reaches a real terminal. Redirected output (`npm run dev > log.txt`),
+ * CI logs, and the test runner stay plain text, which keeps `console.error`
+ * assertions and captured logs readable. `NO_COLOR` opts out explicitly
+ * (https://no-color.org); `FORCE_COLOR` is the explicit override and wins, which
+ * is the precedence `supports-color` established and what makes the behaviour
+ * testable under a runner that presets both.
+ */
+function terminalColor(): boolean {
+  const force = process.env.FORCE_COLOR;
+  if (force === '0' || force === 'false') return false;
+  if (force) return true;
+  if (process.env.NO_COLOR) return false;
+  return process.stdout.isTTY === true;
+}
+
+function colorize(line: string, level: LoggedLevel): string {
+  if (!terminalColor()) return line;
+  if (level === 'error') return `${ANSI_RED}${line}${ANSI_RESET}`;
+  if (level === 'warn') return `${ANSI_YELLOW}${line}${ANSI_RESET}`;
+  return line;
 }
 
 /** Mirror persisted severity in the terminal and reserve full payloads for debug mode. */
 function writeTerminal(entityId: string, entry: ApiCallLog): void {
   if (!enabled(entry.level)) return;
-  const line = terminalLine(entityId, entry);
+  const line = colorize(terminalLine(entityId, entry), entry.level);
   if (entry.level === 'error') console.error(line);
   else if (entry.level === 'warn') console.warn(line);
   else console.log(line);
