@@ -62,6 +62,11 @@ export function localRoutePolicy(rawUrl: string): RoutePolicy | null {
       || /^\/api\/local\/ai\/receipt-extract\/[^/]+\/cancel$/.test(pathname);
     return isMutation ? { methods: ['POST'], sameOrigin: true } : { methods: ['GET'] };
   }
+  if (pathname.startsWith('/api/local/configuration-exports/')) {
+    if (pathname === '/api/local/configuration-exports/runs') return { methods: ['GET', 'POST'], sameOrigin: true };
+    const mutation = pathname.endsWith('/groups/refresh') || /\/(pause|resume|retry|cancel)$/.test(pathname);
+    return mutation ? { methods: ['POST'], sameOrigin: true } : { methods: ['GET'] };
+  }
   // Report batch routes carry a user-supplied Report ID as the last segment of
   // a GET (…/reports/{reportId}); an ID like "refresh" or "export" must not hit
   // the suffix rules below, so this prefix is classified explicitly.

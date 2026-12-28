@@ -1,0 +1,220 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import type { ConfigExportView, ConfigObject } from '../configurationExportTypes';
+import { FormFieldsTable, formStatusLabel } from './ConfigurationFormFields';
+import { relationshipsOf, type Assignment } from './configurationRelationshipsModel';
+import { Button } from './ui/Button';
+import { Input } from './ui/Input';
+import { Tabs } from './ui/Tabs';
+import { CaretRightIcon } from './ui/icons';
+
+const heading = 'bg-muted/60 text-left text-xs text-muted-foreground [&>th]:px-3 [&>th]:py-2';
+const cell = 'px-3 py-2 align-top';
+const link = 'text-left font-medium text-action hover:underline focus-visible:ring-2 focus-visible:ring-ring';
+const table = 'w-full text-left text-xs';
+const rowClass = (active: boolean) => active ? 'bg-primary/10' : 'hover:bg-accent/40';
+const rowId = (row: Assignment) => JSON.stringify([row.policy.key, row.expenseType?.key, row.form?.key]);
+const sourceId = (item: ConfigObject) => item.sourceIds.v3Code ?? item.sourceIds.v4 ?? item.sourceIds.v3 ?? Object.values(item.sourceIds)[0];
+
+function Name({ item }: { item: ConfigObject }) {
+  const id = sourceId(item);
+  const title = item.type === 'form' && id === item.name
+    ? (item.definition.formType === 'reportHeader' ? 'Report Header Form' : 'Expense Entry Form')
+    : item.name.replace(/^Entry form metadata · /, '');
+  return <span className="block break-words">
+    <span className="block font-medium">{title}</span>
+    {id && id !== title && <span className="block break-all font-mono text-[11px] font-normal text-muted-foreground">{id}</span>}
+  </span>;
+}
+
+function Disclosure({ item, open, toggle }: { item: ConfigObject; open: boolean; toggle: () => void }) {
+  return <button type="button" aria-expanded={open} aria-label={item.name} className="flex w-full items-start gap-2 text-left hover:text-action" onClick={toggle}>
+    <CaretRightIcon size={15} aria-hidden="true" className={open ? 'mt-0.5 shrink-0 rotate-90' : 'mt-0.5 shrink-0'}/>
+    <Name item={item}/>
+  </button>;
+}
+
+type Model = ReturnType<typeof relationshipsOf>;
+function AssignmentTable({ rows, header, model, selected, expanded, toggle, select }: {
+  rows: Assignment[]; header: boolean; model: Model; selected: string;
+  expanded: Set<string>; toggle: (row: Assignment) => void; select: (key: string) => void;
+}) {
+  const label = header ? 'Report Header Forms' : 'Expense Types and Entry Forms';
+  return <section className="space-y-2">
+    <h4 className="text-xs font-semibold">{label} ({header ? rows.length : new Set(rows.filter(row => !row.expenseType?.definition.isCategory).map(row => row.expenseType?.key)).size})</h4>
+    <div className="overflow-x-auto rounded-md border bg-card">
+      <table className={table + " min-w-[32rem]"} aria-label={label}>
+        <thead><tr className={heading}>
+          {!header && <th>Expense Type</th>}<th>{header ? 'Header Form' : 'Entry Form'}</th>
+          <th className="text-right">Fields</th><th>Status</th>
+        </tr></thead>
+        <tbody className="divide-y">{rows.map(row => {
+          const { expenseType, form, edge } = row;
+          const fields = form ? model.fields(form.key) : [];
+          const open = expanded.has(rowId(row));
+          const category = expenseType?.definition.isCategory === true;
+          return <Fragment key={rowId(row)}>
+            <tr className={category ? 'bg-muted/50' : rowClass(selected === form?.key || selected === expenseType?.key)}>
+              {expenseType && <td className={cell}><button className={link} aria-label={expenseType.name} onClick={() => select(expenseType.key)}><Name item={expenseType}/></button></td>}
+              <td className={cell}>{form ? <Disclosure item={form} open={open} toggle={() => toggle(row)}/> : <span className="text-muted-foreground">{category ? 'Category' : 'Not retrieved'}</span>}</td>
+              <td className={cell + ' text-right tabular-nums'}>{form ? fields.length : category ? '' : '—'}</td>
+              <td className={cell + ' text-muted-foreground'}>{form ? formStatusLabel(form, edge?.status) ?? form.status : category ? '' : 'Unresolved'}</td>
+            </tr>
+            {form && open && <tr><td colSpan={header ? 3 : 4} className="bg-muted/30 p-3">
+              <FormFieldsTable fields={fields} selectedKey={selected} onSelect={select} lists={model.lists}/>
+            </td></tr>}
+          </Fragment>;
+        })}</tbody>
+      </table>
+      {!rows.length && <p className="px-3 py-2 text-xs text-muted-foreground">No records retrieved</p>}
+    </div>
+  </section>;
+}
+
+function ListUsage({ list, model, select }: { list: ConfigObject; model: Model; select: (key: string) => void }) {
+  const rows = model.usage.get(list.key) ?? [];
+  return <div className="overflow-x-auto rounded-md border bg-card">
+    <table className={table} aria-label="List usage">
+      <thead><tr className={heading}><th>Policy</th><th>Expense Type</th><th>Form</th><th>Field</th></tr></thead>
+      <tbody className="divide-y">{rows.map(({ assignment, field }) => {
+        const { policy, expenseType, form } = assignment;
+        return <tr key={JSON.stringify([rowId(assignment), field.key])}>
+          <td className={cell}><button className={link} onClick={() => select(policy.key)}>{policy.name}</button></td>
+          <td className={cell}>{expenseType ? <button className={link} aria-label={expenseType.name} onClick={() => select(expenseType.key)}>{expenseType.name}</button> : 'Report Header'}</td>
+          <td className={cell}><button className={link} onClick={() => select(form!.key)}>{form!.name}</button></td>
+          <td className={cell}><button className={link} onClick={() => select(field.key)}>{field.name}</button><div className="font-mono text-muted-foreground">{field.sourceIds.fieldId}</div></td>
+        </tr>;
+      })}</tbody>
+    </table>
+    {!rows.length && <p className="p-3 text-xs text-muted-foreground">No references found in this run.</p>}
+  </div>;
+}
+
+export function ConfigurationRelationships({ run, selectedKey, onSelect }: { run: ConfigExportView; selectedKey: string; onSelect: (key: string) => void }) {
+  const model = useMemo(() => relationshipsOf(run), [run]);
+  const [tab, setTab] = useState('policies');
+  const [open, setOpen] = useState(() => new Set(model.policies.length === 1 ? [model.policies[0].key] : []));
+  const [query, setQuery] = useState('');
+  const scroll = useRef<HTMLDivElement>(null);
+  const localSelection = useRef<string>();
+  const selected = model.objects.get(selectedKey);
+  const groups = [
+    { id: 'policies', label: 'Policies', items: model.policies },
+    { id: 'payment', label: 'Payment Types', items: model.payments },
+    { id: 'attendee', label: 'Attendee Types', items: model.attendees },
+    { id: 'lists', label: 'Lists', items: model.allLists },
+  ];
+  const items = groups.find(group => group.id === tab)?.items ?? [];
+  const term = query.trim().toLowerCase();
+  const matches = term ? run.objects.filter(item => [item.name, ...Object.values(item.sourceIds)].some(value => value.toLowerCase().includes(term))).slice(0, 30) : [];
+
+  // A selection from search or the inspector opens its containing rows.
+  useEffect(() => {
+    if (localSelection.current === selectedKey) {
+      localSelection.current = undefined;
+      return;
+    }
+    if (!selected || selected.type === 'expenseGroup') return;
+    const category = groups.find(group => group.items.some(item => item.key === selectedKey))?.id;
+    setTab(category ?? 'policies');
+    setOpen(previous => {
+      const next = new Set(previous);
+      if (selected.type === 'policy' || selected.type === 'list') next.add(selected.key);
+      for (const rows of model.assignments.values()) {
+        for (const row of rows) {
+          if (row.expenseType?.key === selected.key) next.add(row.policy.key);
+          if (row.form && (row.form.key === selected.key || model.fields(row.form.key).some(field => field.key === selected.key))) {
+            next.add(row.policy.key);
+            next.add(rowId(row));
+          }
+        }
+      }
+      return next;
+    });
+  }, [selectedKey, run.id]);
+
+  useEffect(() => {
+    const el = scroll.current;
+    const active = el?.querySelector<HTMLElement>('[aria-current="true"], [aria-pressed="true"]');
+    if (!active || !el) return;
+    const bounds = el.getBoundingClientRect();
+    const row = active.getBoundingClientRect();
+    if (row.top < bounds.top + 36 || row.bottom > bounds.bottom) el.scrollTop += row.top - bounds.top - 40;
+  }, [selectedKey, tab, open]);
+
+  const select = (key: string) => { setQuery(''); onSelect(key); };
+  const toggle = (key: string, objectKey: string) => {
+    const next = new Set(open);
+    if (next.has(key)) next.delete(key);
+    else {
+      next.add(key);
+      if (objectKey !== selectedKey) localSelection.current = objectKey;
+      select(objectKey);
+    }
+    setOpen(next);
+  };
+  if (!model.root) return <p>No group loaded.</p>;
+  const expandable = tab === 'policies' || tab === 'lists';
+  return <section aria-label="Configuration relationships" className="flex min-h-0 min-w-0 flex-col rounded-lg border bg-card xl:overflow-hidden">
+    <div className="shrink-0 px-3 pt-3">
+      <div className="flex flex-wrap items-center gap-2 pb-2">
+        <button className="text-left text-sm font-semibold hover:underline" onClick={() => select(model.root!.key)}>{model.root.name}</button>
+        <div className="relative min-w-[12rem] flex-1" onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setQuery('');
+        }}>
+          <Input type="search" className="h-8 text-xs" placeholder="Find name, code or ID" aria-label="Find configuration object" value={query}
+            onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+              if (event.key === 'Escape') setQuery('');
+              if (event.key === 'Enter' && matches[0]) select(matches[0].key);
+            }}/>
+          {term && <div className="absolute inset-x-0 top-full z-20 max-h-60 overflow-auto rounded-md border bg-card shadow-lg">
+            {matches.map(item => <button type="button" key={item.key} className="block w-full break-words px-3 py-2 text-left text-xs hover:bg-accent" onMouseDown={event => event.preventDefault()} onClick={() => select(item.key)}>
+              {item.name} <span className="text-muted-foreground">· {item.type} · {sourceId(item)}</span>
+            </button>)}
+            {!matches.length && <p className="p-3 text-xs text-muted-foreground">No matching objects</p>}
+          </div>}
+        </div>
+        {expandable && <Button variant="ghost" size="sm" onClick={() => setOpen(new Set())}>Collapse all</Button>}
+      </div>
+      <div className="overflow-x-auto whitespace-nowrap">
+        <Tabs active={tab} tabs={groups.map(group => ({ id: group.id, label: group.label + ' (' + group.items.length + ')' }))}
+          onChange={id => { setTab(id); setQuery(''); if (scroll.current) scroll.current.scrollTop = 0; }}/>
+      </div>
+    </div>
+    <div ref={scroll} tabIndex={0} aria-label="Relationship results" className="min-h-0 flex-1 overflow-auto">
+      <table className={table + (tab === "policies" ? " min-w-[36rem]" : "")} aria-label={groups.find(group => group.id === tab)?.label}>
+        <thead className="sticky top-0 z-10 bg-card"><tr className={heading}>
+          <th>{groups.find(group => group.id === tab)?.label}</th>
+          {tab === 'policies' && <><th>Expense Types</th><th>Header Forms</th><th>Entry Forms</th></>}
+          {tab === 'lists' && <th>References</th>}
+          {tab === 'payment' && <th>Default</th>}
+          <th>Status</th>
+        </tr></thead>
+        <tbody className="divide-y">{items.map(item => {
+          const rows = model.assignments.get(item.key) ?? [];
+          const expanded = open.has(item.key);
+          return <Fragment key={item.key}>
+            <tr className={rowClass(item.key === selectedKey)} aria-current={item.key === selectedKey}>
+              <td className={cell}>{expandable ? <Disclosure item={item} open={expanded} toggle={() => toggle(item.key, item.key)}/> :
+                <button className={link} onClick={() => select(item.key)}><Name item={item}/></button>}</td>
+              {tab === 'policies' && <>
+                <td className={cell}>{new Set(rows.filter(row => row.expenseType && !row.expenseType.definition.isCategory).map(row => row.expenseType?.key)).size}</td>
+                <td className={cell}>{rows.filter(row => !row.expenseType).length}</td>
+                <td className={cell}>{new Set(rows.filter(row => row.expenseType && row.form).map(row => row.form?.key)).size}</td>
+              </>}
+              {tab === 'lists' && <td className={cell}>{model.usage.get(item.key)?.length ?? 0}</td>}
+              {tab === 'payment' && <td className={cell}>{(item.definition.isDefault ?? item.definition.IsDefault) ? 'Yes' : '—'}</td>}
+              <td className={cell + ' text-muted-foreground'}>{item.status}</td>
+            </tr>
+            {expandable && expanded && <tr><td colSpan={tab === 'policies' ? 5 : 3} className="border-l-2 border-primary/40 bg-muted/25 p-3">
+              {tab === 'lists' ? <ListUsage list={item} model={model} select={select}/> :
+                <div className="space-y-4">{[true, false].map(header => <AssignmentTable key={String(header)} header={header}
+                  rows={rows.filter(row => header === !row.expenseType)} model={model} selected={selectedKey} expanded={open}
+                  toggle={row => toggle(rowId(row), row.form!.key)} select={select}/>)}</div>}
+            </td></tr>}
+          </Fragment>;
+        })}</tbody>
+      </table>
+      {!items.length && <p className="p-4 text-sm text-muted-foreground">No records retrieved</p>}
+    </div>
+  </section>;
+}

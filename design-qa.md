@@ -272,3 +272,9 @@ final result: passed
 - All 685 tests passed in 73 files. The production build passed and emitted the existing large-chunk warning. Browser tests used mock data.
 
 final result: passed
+
+# Configuration Export — Relationships
+
+The original graph prototype was checked against the design reference at 1586 × 992 and at 390 × 844. The review covered shared forms, list references, reverse lookup and narrow-screen navigation.
+
+The current implementation uses expandable tables. The configuration export tests cover group search, form fields and list usage.

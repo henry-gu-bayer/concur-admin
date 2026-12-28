@@ -29,6 +29,7 @@ let categoryRequest: CategoryNavigationRequest | null = null;
 let requestSeq = 0;
 let pendingReportSearch: ReportSearchRequest | null = null;
 let pendingUserProfile: UserProfileRequest | null = null;
+let pendingConfigurationGroup: { entityId: string; groupId: string } | null = null;
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -83,10 +84,22 @@ export function takeUserProfile(entityId: string): UserProfileRequest | null {
   return request?.entityId === entityId ? request : null;
 }
 
+export function openConfigurationExport(entityId: string, groupId: string): void {
+  pendingConfigurationGroup = { entityId, groupId };
+  navigateToCategory('configuration-export');
+}
+
+export function takeConfigurationGroup(entityId: string): string | null {
+  const request = pendingConfigurationGroup;
+  pendingConfigurationGroup = null;
+  return request?.entityId === entityId ? request.groupId : null;
+}
+
 /** Reset module state (tests only). */
 export function resetViewNavigation(): void {
   categoryRequest = null;
   requestSeq = 0;
   pendingReportSearch = null;
   pendingUserProfile = null;
+  pendingConfigurationGroup = null;
 }
