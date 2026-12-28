@@ -18,7 +18,19 @@ const run: ConfigExportView = {
   assignments: [{ key: 'assignment', policyKey: 'policy', formKeys: ['form'], status: 'partial', reason: 'Form ID requires verification', metadataOnly: true }],
   gaps: [{ key: 'missing', objectKey: 'form', stage: 'Form fields', reason: 'Form name unverified', retryable: false }], events: [{ time: '2026-12-24T00:01:00Z', stage: 'Validation', message: 'Collection finished' }],
 };
-beforeEach(() => { getExportGroups.mockResolvedValue({ groups: [{ id: 'g', name: 'Bayer Austria' }] }); getExportRuns.mockResolvedValue({ runs: [run] }); getExportRun.mockResolvedValue(run); });
+beforeEach(() => {
+  getExportGroups.mockResolvedValue({ groups: [{ id: 'g', name: 'Bayer Austria' }] });
+  getExportRuns.mockResolvedValue({ runs: [run] });
+  getExportRun.mockResolvedValue(run);
+  downloadConfiguration.mockResolvedValue(new Blob(['{}'], { type: 'application/json' }));
+  // jsdom implements neither method; the download path needs both to run.
+  if (typeof URL.createObjectURL !== 'function') {
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: () => 'blob:mock-configuration' });
+  }
+  if (typeof URL.revokeObjectURL !== 'function') {
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: () => undefined });
+  }
+});
 afterEach(cleanup);
 describe('Configuration Export workspace', () => {
   it('sorts groups and shows live name and ID matches without changing the selected group until chosen', async () => {
@@ -138,5 +150,70 @@ describe('Configuration Export workspace', () => {
     await user.click(screen.getByRole('button', { name: 'Export JSON' }));
     expect(screen.getByRole('dialog', { name: 'Export configuration JSON' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Export partial configuration' })).toBeVisible();
+  });
+
+  it('keeps the dialog open and explains a failed export inside it', async () => {
+    // The toolbar alert sits behind the modal backdrop, so a download failure
+    // reported there was invisible and silent to a screen reader.
+    const user = userEvent.setup();
+    downloadConfiguration.mockRejectedValueOnce(new Error('Export failed: HTTP 500'));
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    await user.click(await screen.findByRole('button', { name: 'Export JSON' }));
+    const dialog = screen.getByRole('dialog', { name: 'Export configuration JSON' });
+    await user.click(within(dialog).getByRole('button', { name: 'Export partial configuration' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Export failed: HTTP 500');
+    expect(within(dialog).getByText('The configuration was not exported.')).toBeVisible();
+    // Still open, so the retry is one click away and nothing is lost.
+    expect(screen.getByRole('dialog', { name: 'Export configuration JSON' })).toBeVisible();
+    // The message lives inside the dialog, not in the toolbar alert behind the
+    // modal backdrop, where it would be covered and unannounced.
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('confirms a successful export by naming the file and what it contains', async () => {
+    const user = userEvent.setup();
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    await user.click(await screen.findByRole('button', { name: 'Export JSON' }));
+    const dialog = screen.getByRole('dialog', { name: 'Export configuration JSON' });
+    await user.click(within(dialog).getByRole('button', { name: 'Export partial configuration' }));
+
+    // The dialog closes and a status line says what was written.
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export configuration JSON' })).not.toBeInTheDocument());
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('bayer-austria-configuration-r3-2026-12-24.json');
+    expect(status).toHaveTextContent('revision 3');
+    expect(status).toHaveTextContent('with list items');
+  });
+
+  it('does not promise a coverage review the dialog does not show', async () => {
+    const user = userEvent.setup();
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    await user.click(await screen.findByRole('button', { name: 'Export JSON' }));
+    // The old description claimed the dialog reviewed coverage; it only shows
+    // counts, so it must not assert a review that did not happen.
+    expect(screen.queryByText(/Review the selected revision and its coverage/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Confirm what this revision contains before downloading.')).toBeVisible();
+  });
+
+  it('names the unresolved items so the confirmation is a real review', async () => {
+    const user = userEvent.setup();
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    await user.click(await screen.findByRole('button', { name: 'Export JSON' }));
+    const dialog = screen.getByRole('dialog', { name: 'Export configuration JSON' });
+
+    // The fixture has one partial assignment and one gap; the dialog must say so
+    // by name rather than only counting them.
+    expect(within(dialog).getByText('This package contains unverified items.')).toBeVisible();
+    expect(within(dialog).getByText(/1 assignment without confirmed evidence/)).toBeVisible();
+    expect(within(dialog).getByText(/1 retrieval gap: Form fields/)).toBeVisible();
   });
 });
