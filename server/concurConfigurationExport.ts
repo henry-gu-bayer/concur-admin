@@ -7,6 +7,7 @@ import { entityDataDirectory } from './entityDataDirectory';
 import { readJsonSnapshot, writeJsonSnapshot } from './snapshotFiles';
 import { readExpenseGroupsFile, fetchAllExpenseGroups } from './concurExpenseGroups';
 import { readListsV3File } from './concurListsV3';
+import { readListItems } from './concurListItems';
 import { readFormsSnapshot } from './concurForms';
 import { readListsFile } from './concurLists';
 import { ConcurCallError, parseUserLoginId, reportBatchPaths } from './reportBatchConcur';
@@ -247,6 +248,41 @@ function queueOverrides(run: ConfigRun) {
   }
 }
 function queueLists(run: ConfigRun, ids: string[]) { for (const id of ids) queue(run, { kind: 'list', key: `list:${id}`, listId: id }); }
+
+/**
+ * Build a list's item tree from the local `data/list-items/<listId>.json`
+ * snapshot when it is complete, instead of walking `/children` again.
+ *
+ * The Lists workspace already stores every item of a list it has opened, so a
+ * re-retrieval of the same group would otherwise re-fetch hundreds of pages it
+ * already has. A partial snapshot is not used: its gaps are indistinguishable
+ * from an empty branch, so the API walk still owns that case.
+ *
+ * Returns true when the whole tree was ingested and no fetch is needed.
+ */
+function ingestCachedListItems(run: ConfigRun, listId: string): boolean {
+  if (run.options.refresh) return false;
+  const snapshot = readListItems(run.entityId, listId);
+  if (!snapshot?.complete || !snapshot.items.length) return false;
+  // A snapshot can be complete for the levels it covered while still being
+  // truncated by the API's own cap; treat that as unusable for an export.
+  if (snapshot.truncated) return false;
+  const key = objectKey('list', listId);
+  for (const item of snapshot.items) {
+    const itemId = str(item.id);
+    if (!itemId) continue;
+    const itemKey = objectKey('listItem', listId, canonicalUuid(itemId));
+    const parentId = item.parentId ?? null;
+    const parentKey = parentId ? objectKey('listItem', listId, canonicalUuid(parentId)) : null;
+    addObject(run, 'listItem', itemKey, identity(item, ['value', 'name', 'code', 'shortCode']), { v4: itemId }, { ...item, parentId, level: item.level ?? 1, listId }, 'List Items v4 (local snapshot)');
+    addEdge(run, key, itemKey, 'listItemMembership', 'List Items v4 (local snapshot)');
+    if (parentKey) addEdge(run, parentKey, itemKey, 'listItemParent', 'List Items v4 (local snapshot)');
+  }
+  listComplete(run, listId);
+  event(run, 'List items', `${run.objects[key]?.name ?? listId}: ${snapshot.items.length} items from the local snapshot`);
+  return true;
+}
+
 function listComplete(run: ConfigRun, listId: string) {
   const key = objectKey('list', listId); const list = run.objects[key];
   if (!list || !run.options.listItems) return;
@@ -498,6 +534,11 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
     }
     case 'list-items': {
       const id = task.listId!; const key = objectKey('list', id);
+      // A complete local snapshot already holds every item of this list, so
+      // re-walking it over the API costs hundreds of requests for data the
+      // machine already has. Only a root task consults the snapshot: child
+      // tasks are queued by a walk that already decided to fetch.
+      if (!task.parentId && ingestCachedListItems(run, id)) break;
       const data = await source.json(task.path!);
       const forthcomingPage = nextPage(data, task.path!, true);
       const pageObjects: ConfigGraph['objects'] = {};

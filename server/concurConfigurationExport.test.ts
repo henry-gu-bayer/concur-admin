@@ -285,6 +285,50 @@ describe('configuration export discovery', () => {
     expect(field.observations).toHaveLength(2);
     expect(Object.values(run.edges).filter(edge => edge.type === 'fieldList')).toHaveLength(2);
   });
+  it('builds a list item tree from the local snapshot instead of re-walking the API', async () => {
+    // The Lists workspace stores every item of a list it has opened. Re-fetching
+    // the same tree for an export costs hundreds of /children pages for data the
+    // machine already holds.
+    const run = runner.createRun('us-uat', options);
+    const listId = 'aabbccdd-1122-3344-5566-77889900aabb';
+    const { itemsFilePath } = await import('./concurListItems');
+    writeJsonSnapshot(itemsFilePath('us-uat', listId), {
+      listId, retrievedAt: '2026-12-01T00:00:00.000Z', count: 2, truncated: false, maxLevel: 2, complete: true,
+      items: [
+        { id: 'item-root', value: 'Austria', code: 'AT', parentId: null, level: 1, hasChildren: true },
+        { id: 'item-child', value: 'Finance', code: '1000', parentId: 'item-root', level: 2, hasChildren: false },
+      ],
+    });
+    const source = { json: vi.fn(async () => { throw new Error('the API must not be called'); }), xml: vi.fn() };
+    await runner.processTask(run, { kind: 'list-items', key: 'root', listId, level: 1, path: '/list/v4/lists/x/children' } as never, source as never);
+
+    expect(source.json).not.toHaveBeenCalled();
+    const items = Object.values(run.objects).filter(obj => obj.type === 'listItem');
+    expect(items).toHaveLength(2);
+    const child = items.find(item => item.sourceIds.v4 === 'item-child')!;
+    expect(child.definition.parentId).toBe('item-root');
+    expect(child.definition.level).toBe(2);
+    // The parent link is recorded, so the tree renders correctly in the UI.
+    expect(Object.values(run.edges).some(edge => edge.type === 'listItemParent')).toBe(true);
+    // No child task was queued, because nothing is left to fetch.
+    expect(run.pending.some(task => task.kind === 'list-items' && task.parentId)).toBe(false);
+  });
+
+  it('falls back to the API when the local snapshot is incomplete', async () => {
+    const run = runner.createRun('us-uat', options);
+    const listId = 'bbccddee-2233-4455-6677-8899aabbccdd';
+    const { itemsFilePath } = await import('./concurListItems');
+    writeJsonSnapshot(itemsFilePath('us-uat', listId), {
+      listId, retrievedAt: '2026-12-01T00:00:00.000Z', count: 1, truncated: false, maxLevel: 1, complete: false,
+      items: [{ id: 'item-partial', value: 'Partial', parentId: null, level: 1 }],
+    });
+    const source = { json: vi.fn(async () => ({ content: [{ id: 'item-live', value: 'Live', parentId: null, level: 1 }] })), xml: vi.fn() };
+    await runner.processTask(run, { kind: 'list-items', key: 'root', listId, level: 1, path: '/list/v4/lists/x/children' } as never, source as never);
+
+    expect(source.json).toHaveBeenCalledTimes(1);
+    expect(Object.values(run.objects).some(obj => obj.type === 'listItem' && obj.sourceIds.v4 === 'item-live')).toBe(true);
+  });
+
   it('defaults the API request budget high enough for the search ladder', () => {
     // The ladder probes up to eight windows per uncovered expense type before
     // falling back, so a low default would pause most runs part-way through.
