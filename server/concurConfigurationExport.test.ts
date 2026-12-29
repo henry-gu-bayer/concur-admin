@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeJsonSnapshot } from './snapshotFiles';
 import { configurationExportTest as runner } from './concurConfigurationExport';
+import * as sources from './configExportSources';
 import { localRoutePolicy } from './httpSafety';
 import type { ConfigExportOptions } from '../src/configurationExportTypes';
 
@@ -15,9 +16,119 @@ beforeEach(() => {
   vi.stubEnv('DATA_DIR', directory);
   writeJsonSnapshot(join(directory, 'us-uat', 'expense-groups.json'), { retrievedAt: '2026-12-24T00:00:00Z', groups: [g] });
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(directory, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(directory, { recursive: true, force: true }); });
 
 describe('configuration export discovery', () => {
+  it('uses approved group reports by type, inspects the newest shared report once and skips covered pages', async () => {
+    const run = runner.createRun('us-uat', { ...options, candidateCountry: 'AT' });
+    const searches = run.pending.filter(task => task.kind === 'report-search');
+    expect(run.pending.some(task => task.kind === 'membership' || task.kind === 'reports')).toBe(false);
+    expect(searches.map(task => new URLSearchParams(task.path!.split('?')[1]).get('expenseTypeCode'))).toEqual(['HOTEL', 'MEALS']);
+    const params = new URLSearchParams(searches[0].path!.split('?')[1]);
+    expect(Object.fromEntries(params)).toMatchObject({
+      user: 'ALL', approvalStatusCode: 'A_APPR', expenseGroupConfigID: g.ID, countryCode: 'AT',
+      modifiedDateBefore: run.startedAt.slice(0, 23),
+      modifiedDateAfter: new Date(Date.parse(run.startedAt) - 90 * 86400000).toISOString().slice(0, 23),
+    });
+    const sample = { ID: 'shared', OwnerLoginID: 'test@example.test', PolicyID: 'legacy-policy', ApprovalStatusCode: 'A_APPR', Country: 'AT', LastModifiedDate: run.startedAt };
+    const json = vi.fn(async (path: string): Promise<unknown> => {
+      if (path.includes('/expense/reports?')) return {
+        Items: [{ ...sample, ID: 'earlier', LastModifiedDate: params.get('modifiedDateAfter') }, sample,
+          { ...sample, ID: 'pending', ApprovalStatusCode: 'A_PEND' }, { ...sample, ID: 'foreign', Country: 'DE' }],
+        NextPage: 'https://example.test/api/v3.0/expense/reports?offset=100',
+      };
+      if (path.includes('identity/v4/Users?')) return { Resources: [{ id: 'owner', userName: sample.OwnerLoginID }] };
+      if (path.includes('/groupconfigs')) return { hierarchyNodeId: g.ID, policies: [{ policyId: 'legacy-policy', policyName: 'Travel' }] };
+      if (path.endsWith('/reports/shared')) return { hierarchyNodeId: g.ID, policyId: 'legacy-policy', reportFormId: 'header' };
+      if (path.includes('/expense/entries?')) return { Items: ['HOTEL', 'MEALS'].map(code => ({ ExpenseTypeCode: code, ExpenseID: code, FormID: 'entry' })) };
+      if (path.endsWith('/formFields')) return [{ fieldId: 'Custom11', listId: 'cost-centers' }];
+      throw new Error(path);
+    });
+    const source = { json, xml: vi.fn() };
+    const process = async (task: typeof run.pending[number]) => {
+      await runner.processTask(run, task, source);
+      run.pending = run.pending.filter(item => item !== task);
+    };
+    for (const search of searches) await process(search);
+    expect(Object.keys(run.reports)).toEqual(['earlier', 'shared']);
+    expect(json).toHaveBeenCalledTimes(2);
+    runner.scheduleReports(run);
+    const inspect = run.pending.find(task => task.kind === 'inspect')!;
+    expect(inspect.reportId).toBe('shared');
+    await process(inspect);
+    await process(run.pending.find(task => task.kind === 'entries')!);
+    for (const task of run.pending.filter(task => task.kind === 'fields' || task.kind === 'report-page')) await process(task);
+    runner.scheduleReports(run);
+    expect(run.pending.some(task => task.kind === 'inspect')).toBe(false);
+    expect(json.mock.calls.filter(([path]) => path.includes('/expense/reports?'))).toHaveLength(2);
+    expect(json.mock.calls.filter(([path]) => path.includes('identity/v4/Users?'))).toHaveLength(1);
+    expect(runner.summary(run)).toMatchObject({ reportsInspected: 1, reportsAccepted: 1, assignmentsObserved: 3, listsKnown: 1 });
+    expect(runner.exportPackage(run, false, false).collection.scope).toMatchObject({ approvalStatusCode: 'A_APPR', countryCode: 'AT' });
+  });
+
+  it('preserves filters across pages and only searches uncovered types in the extended window', async () => {
+    const run = runner.createRun('us-uat', options);
+    const task = run.pending.find(item => item.kind === 'report-search')!;
+    const source = { json: vi.fn(async () => ({ Items: [], NextPage: '/api/v3.0/expense/reports?offset=100' })), xml: vi.fn() };
+    await runner.processTask(run, task, source);
+    const page = run.pending.find(item => item.kind === 'report-page' && item.expenseTypeKey)!;
+    const params = new URLSearchParams(page.path!.split('?')[1]);
+    expect(Object.fromEntries(params)).toMatchObject({ expenseTypeCode: 'HOTEL', approvalStatusCode: 'A_APPR', expenseGroupConfigID: g.ID, offset: '100' });
+    expect(params.has('countryCode')).toBe(false);
+    const row = Object.values(run.assignments).find(a => a.expenseTypeKey === task.expenseTypeKey)!;
+    row.observedFormKeys = ['observed'];
+    await runner.processTask(run, page, source);
+    expect(source.json).toHaveBeenCalledTimes(1);
+    run.options.lookbackDays = 120;
+    runner.queueReportSearches(run, 90);
+    const next = run.pending.filter(item => item.kind === 'report-search' && item.key.includes(':120:'));
+    expect(next).toHaveLength(1);
+    expect(next[0].path).toContain('expenseTypeCode=MEALS');
+    expect(new URLSearchParams(next[0].path!.split('?')[1]).get('modifiedDateBefore')).toBe(params.get('modifiedDateAfter'));
+  });
+
+  it('resumes a filtered page after the report limit and rejects a report from another group', async () => {
+    const run = runner.createRun('us-uat', { ...options, maxReports: 1, listItems: false });
+    const sample = { OwnerLoginID: 'test@example.test', PolicyID: 'legacy-policy', ApprovalStatusCode: 'A_APPR' };
+    const json = vi.fn(async (path: string): Promise<unknown> => {
+      if (path.includes('/expense/reports?')) {
+        if (path.includes('offset=100')) return { Items: [{ ...sample, ID: 'second' }] };
+        if (path.includes('expenseTypeCode=HOTEL')) return { Items: [{ ...sample, ID: 'first' }], NextPage: '/api/v3.0/expense/reports?offset=100' };
+        return { Items: [] };
+      }
+      if (path.includes('identity/v4/Users?')) return { Resources: [{ id: 'owner', userName: sample.OwnerLoginID }] };
+      if (path.includes('/groupconfigs')) return { hierarchyNodeId: g.ID, policies: [{ policyId: 'legacy-policy', policyName: 'Travel' }] };
+      if (path.includes('/expensetypes')) return [];
+      if (path.endsWith('/reports/first')) return { hierarchyNodeId: 'different', policyId: 'legacy-policy' };
+      if (path.endsWith('/reports/second')) return { hierarchyNodeId: g.ID, policyId: 'legacy-policy', reportFormId: 'header' };
+      if (path.includes('/expense/entries?')) return { Items: [{ ExpenseTypeCode: 'HOTEL', ExpenseID: 'expense', FormID: 'entry' }] };
+      if (path.endsWith('/formFields')) return [{ fieldId: 'Custom11', listId: 'cost-centers' }];
+      if (path.endsWith('/cost-centers')) return { id: 'cost-centers', value: 'Cost Centers' };
+      throw new Error(path);
+    });
+    vi.spyOn(sources, 'createExportSource').mockReturnValue({ json, xml: vi.fn() });
+    run.pending = run.pending.filter(task => task.kind === 'report-search' || task.kind === 'report-page');
+    run.companyQueried = true;
+    await runner.execute(run);
+    expect(run.state).toBe('finished');
+    expect(run.reportsAccepted).toBe(0);
+    expect(run.gaps['report-limit']).toBeDefined();
+    expect(json.mock.calls.some(([path]) => path.includes('offset=100'))).toBe(false);
+    run.options.maxReports = 2;
+    run.state = 'running';
+    await runner.execute(run);
+    expect(run.gaps['report-limit']).toBeUndefined();
+    expect(run.failed).toHaveLength(0);
+    expect(runner.summary(run)).toMatchObject({ reportsInspected: 2, reportsAccepted: 1, assignmentsObserved: 2, listsResolved: 1 });
+    expect(json.mock.calls.filter(([path]) => path.includes('identity/v4/Users?'))).toHaveLength(1);
+    expect(json.mock.calls.filter(([path]) => path.includes('/expense/entries?'))).toHaveLength(1);
+  });
+
+  it('keeps known report IDs available without starting a report search', () => {
+    const run = runner.createRun('us-uat', { ...options, scanReports: false, reportIds: ['sample'] });
+    expect(run.pending.filter(task => task.kind.includes('report'))).toMatchObject([{ kind: 'known-report', reportId: 'sample' }]);
+  });
+
   it('shows a cached list name for an unresolved reference without changing the export', () => {
     const run = runner.createRun('us-uat', options);
     const id = 'aabbccdd-1122-3344-5566-77889900aabb';

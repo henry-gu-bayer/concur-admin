@@ -33,6 +33,16 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe('Configuration Export workspace', () => {
+  it('offers a report country and modification window for new runs without user filters', async () => {
+    getExportRuns.mockResolvedValue({ runs: [] });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Expense group' }), 'g');
+    await userEvent.click(screen.getByText('Retrieval options'));
+    expect(screen.getByLabelText('Report country (ISO code)')).toHaveValue('AT');
+    expect(screen.getByLabelText('Modified within (days)')).toHaveValue(90);
+    expect(screen.getByLabelText('Search approved reports')).toBeChecked();
+    expect(screen.queryByText(/Maximum users/)).not.toBeInTheDocument();
+  });
   it('sorts groups and shows live name and ID matches without changing the selected group until chosen', async () => {
     const user = userEvent.setup();
     getExportGroups.mockResolvedValue({ groups: [{ id: 'z', name: 'Zurich' }, { id: 'g', name: 'Bayer Austria' }, { id: 'a-42', name: 'Amsterdam' }] });
