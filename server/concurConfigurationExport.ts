@@ -666,7 +666,7 @@ function listRuns(entity: string): ConfigRun[] {
 }
 function bounded(value: unknown, fallback: number, min: number, max: number): number { const n = Number(value); return Number.isInteger(n) && n >= min && n <= max ? n : fallback; }
 function optionsFrom(body: ConfigRecord): ConfigExportOptions {
-  return { groupId: str(body.groupId), lookbackDays: bounded(body.lookbackDays, 90, 1, 3650), maxReports: bounded(body.maxReports, 100, 1, 5000), maxRequests: bounded(body.maxRequests, 10000, 1, 1000000), candidateCountry: str(body.countryCode ?? body.candidateCountry).trim().toUpperCase().slice(0, 2), scanReports: body.scanReports !== false, listItems: body.listItems !== false, refresh: body.refresh === true, reportIds: Array.isArray(body.reportIds) ? [...new Set(body.reportIds.map(str).map(id => id.trim()).filter(Boolean))].slice(0, 500) : [] };
+  return { groupId: str(body.groupId), lookbackDays: bounded(body.lookbackDays, 90, 1, 3650), maxReports: bounded(body.maxReports, 100, 1, 5000), maxRequests: bounded(body.maxRequests, 10000, 1, 1000000), candidateCountry: str(body.countryCode ?? body.candidateCountry).trim().toUpperCase().slice(0, 2), scanReports: body.scanReports !== false, listItems: body.listItems === true, refresh: body.refresh === true, reportIds: Array.isArray(body.reportIds) ? [...new Set(body.reportIds.map(str).map(id => id.trim()).filter(Boolean))].slice(0, 500) : [] };
 }
 function createRun(entity: string, options: ConfigExportOptions): ConfigRun {
   const snapshot = readExpenseGroupsFile(entity); const selected = snapshot?.groups.find(group => group.ID === options.groupId);

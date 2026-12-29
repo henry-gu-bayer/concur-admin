@@ -19,7 +19,7 @@ const LABELS: Record<string, string> = { groupPolicy: 'Policy', groupPaymentType
 const running = (run: ConfigExportSummary | null) => !!run && ['running', 'pausing', 'cancelling'].includes(run.state);
 const statusTone = (status: ConfigStatus) => status === 'resolved' ? 'success' : status === 'conflict' ? 'destructive' : 'warning';
 const pretty = (value: unknown) => value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
-const initialOptions: Omit<ConfigExportOptions, 'groupId'> = { lookbackDays: 90, maxReports: 100, maxRequests: 10000, candidateCountry: '', scanReports: true, listItems: true, refresh: false, reportIds: [] };
+const initialOptions: Omit<ConfigExportOptions, 'groupId'> = { lookbackDays: 90, maxReports: 100, maxRequests: 10000, candidateCountry: '', scanReports: true, listItems: false, refresh: false, reportIds: [] };
 const TABS = [{ id: 'relationships', label: 'Relationships' }, { id: 'inventory', label: 'Inventory' }, { id: 'coverage', label: 'Coverage' }, { id: 'activity', label: 'Activity' }];
 
 function ObjectStatus({ status }: { status: ConfigStatus }) { return <Badge tone={statusTone(status)}>{status}</Badge>; }
@@ -200,7 +200,7 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
       <Button variant="outline" size="md" loading={busy} title="Retrieve expense groups" aria-label="Retrieve expense groups" onClick={reloadGroups}><ArrowClockwiseIcon size={18}/></Button><Button disabled={!groupId || running(run)} loading={busy} onClick={() => retrieve(!!run)}>{run ? 'Refresh from API' : 'Retrieve configuration'}</Button><Button variant="outline" disabled={!run || running(run)} onClick={() => { setExportItems(run?.options.listItems ?? true); setExportError(''); setExportOpen(true); }}><DownloadSimpleIcon size={16}/>Export JSON</Button></div>
       <details ref={optionsPanel} className="text-xs">
         <summary className="cursor-pointer font-medium text-muted-foreground">Retrieval options</summary>
-        <p className="mt-2 text-muted-foreground">New runs search approved reports by expense group and expense type. The newest matches are checked first. Clear Include all List Items to retrieve definitions only.</p>
+        <p className="mt-2 text-muted-foreground">New runs search approved reports by expense group and expense type. The newest matches are checked first. Form fields and their list names are always retrieved; Include all List Items adds each list's items too, which can be very large.</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {([['lookbackDays', 'Modified within (days)'], ['maxReports', 'Maximum reports'], ['maxRequests', 'API request budget']] as const).map(([key, label]) =>
             <label key={key} className="space-y-1"><span className="block">{label}</span>

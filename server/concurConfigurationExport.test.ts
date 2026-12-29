@@ -329,6 +329,13 @@ describe('configuration export discovery', () => {
     expect(Object.values(run.objects).some(obj => obj.type === 'listItem' && obj.sourceIds.v4 === 'item-live')).toBe(true);
   });
 
+  it('defaults to definitions only, so a run does not walk list items', () => {
+    // Form fields and their list names never need item data; Include all List
+    // Items adds hundreds of /children pages for lists that can hold hundreds
+    // of thousands of items, so it is opt-in.
+    expect(runner.optionsFrom({ groupId: 'legacy-group' }).listItems).toBe(false);
+    expect(runner.optionsFrom({ groupId: 'legacy-group', listItems: true }).listItems).toBe(true);
+  });
   it('defaults the API request budget high enough for the search ladder', () => {
     // The ladder probes up to eight windows per uncovered expense type before
     // falling back, so a low default would pause most runs part-way through.
