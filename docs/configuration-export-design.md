@@ -278,7 +278,7 @@ Illustrative, abbreviated single-group export. All other names, source IDs and v
 ```json
 {
   "schemaVersion": "1.0.0",
-  "source": { "entityId": "eu-example", "companyId": "company-example", "groupKey": "group:at", "language": "en-US" },
+  "source": { "entityId": "eu-example", "groupKey": "group:at", "language": "en-US" },
   "collection": { "runId": "example-run", "revision": 1, "retrievedAt": "2026-12-24T09:00:00Z", "scope": { "includeSubgroups": false, "formTypes": ["reportHeader", "expenseEntry"], "excludedFormTypes": ["allocation", "attendee", "other"], "listItems": "all", "reportDiscovery": true, "lookbackDays": 90 } },
   "objects": [
     { "key": "group:at", "type": "expenseGroup", "name": "Bayer Austria", "sourceIds": { "v4": "group-example" }, "definition": {}, "observations": [], "status": "resolved" },

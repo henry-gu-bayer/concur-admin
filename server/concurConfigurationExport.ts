@@ -23,7 +23,7 @@ interface ConfigRun extends ConfigGraph {
   version: 1; id: string; entityId: string; groupId: string; groupName: string; state: ConfigJobState; startedAt: string; updatedAt: string;
   options: ConfigExportOptions; revision: number; stage: string; requests: number;
   reportsInspected: number; reportsAccepted: number;
-  groupV4Id?: string; companyId?: string; companyQueried?: boolean;
+  groupV4Id?: string;
   anchors?: Record<string, { reportId: string; expenseId: string }>;
   catalogue: Record<string, { id: string; name: string; kind: 'reportHeader' | 'expenseEntry' }>;
   reports: Record<string, ReportCandidate>; matchedUsers?: Record<string, string>; scheduled: Record<string, true>; pending: Task[]; failed: Task[];
@@ -91,12 +91,6 @@ function configureV4Group(run: ConfigRun, group: ConfigRecord) {
   if (run.groupV4Id && !sameId(run.groupV4Id, id)) return;
   run.groupV4Id = id;
   addGroupCatalogue(run, run.groupId, run.groupName, group, 'v4');
-}
-function companyIdentifier(value: unknown): string {
-  const data = record(value);
-  if (str(data.companyId)) return str(data.companyId);
-  for (const nested of Object.values(data)) if (nested && typeof nested === 'object' && !Array.isArray(nested)) { const id = companyIdentifier(nested); if (id) return id; }
-  return '';
 }
 function addReport(run: ConfigRun, reportId: string, userId: string, loginId: string, date = '', policyV3?: string) {
   if (reportId && userId && loginId) run.reports[reportId] ??= { reportId, userId, loginId, date, policyV3 };
@@ -568,7 +562,7 @@ function exportPackage(run: ConfigRun, includeItems: boolean, includeEvidence: b
   const stats = summary(run);
   return {
     schemaVersion: '1.0.0',
-    source: { entityId: run.entityId, companyId: run.companyId, groupKey: rootKey(run.groupId), language: 'en-US' },
+    source: { entityId: run.entityId, groupKey: rootKey(run.groupId), language: 'en-US' },
     collection: { runId: run.id, revision: run.revision, retrievedAt: run.updatedAt, scope: {
       formTypes: ['reportHeader', 'expenseEntry'], excludedFormTypes: ['allocation', 'attendee', 'other'],
       lookbackDays: run.options.lookbackDays, maxReports: run.options.maxReports,

@@ -110,7 +110,6 @@ describe('configuration export discovery', () => {
     });
     vi.spyOn(sources, 'createExportSource').mockReturnValue({ json, xml: vi.fn() });
     run.pending = run.pending.filter(task => task.kind === 'report-search' || task.kind === 'report-page');
-    run.companyQueried = true;
     await runner.execute(run);
     expect(run.state).toBe('finished');
     expect(run.reportsAccepted).toBe(0);
