@@ -148,7 +148,18 @@ function queueReportSearches(run: ConfigRun, previousDays = 0) {
   const { lookbackDays } = run.options;
   const types = new Set<string>();
   for (const row of Object.values(run.assignments)) {
-    if (!observed(row) && row.expenseTypeKey && run.objects[row.expenseTypeKey]?.sourceIds.v3Code) types.add(row.expenseTypeKey);
+    if (observed(row) || !row.expenseTypeKey) continue;
+    const type = run.objects[row.expenseTypeKey];
+    if (!type) continue;
+    if (type.sourceIds.v3Code) { types.add(row.expenseTypeKey); continue; }
+    // A type that exists only in v4 (FXINC, OVRNT, …) is absent from the v3
+    // group catalogue, and Reports v3 matches on the v3 code. Passing the v4 id
+    // returns HTTP 200 with no records — verified against the US production
+    // tenant — so searching is pointless. Record why instead of skipping
+    // silently, or the assignment looks like an unexplained partial.
+    addGap(run, `v4-only:${row.expenseTypeKey}`, 'Find approved reports',
+      `${type.name} exists only in v4 (${type.sourceIds.v4 ?? 'unknown id'}); the v3 report search cannot filter on it, so its entry form cannot be discovered from a sample`,
+      false, row.expenseTypeKey);
   }
   // A policy without searchable types still needs a header sample.
   if (searchTargets(run).length) {
@@ -516,6 +527,13 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       if (!row.formKeys.includes(key)) row.formKeys.push(key);
       row.metadataOnly = true; row.status = 'partial';
       row.reason = matching && Object.keys(matching.sourceIds).length ? 'Field IDs match an observed form; assignment from expense-type override requires confirmation' : 'Field definitions retrieved for expense type; the API did not return a form ID';
+      // The form's fields are real, but its identity is not: name the limitation
+      // so the assignment is visible in coverage instead of a silent partial.
+      addGap(run, `override:${row.key}`, 'Form fields',
+        matching && Object.keys(matching.sourceIds).length
+          ? `${type.name}: field definitions come from the expense-type override; confirm they belong to the observed form`
+          : `${type.name}: field definitions come from the expense-type override and no form ID was returned, so the form this assignment uses cannot be named`,
+        false, key);
       addEdge(run, type.key, key, 'expenseTypeEntryForm', 'Expense Form Fields v4 expense-type override', 'partial', row.policyKey);
       break;
     }

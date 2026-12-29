@@ -180,7 +180,7 @@ export function attachFields(graph: ConfigGraph, form: ConfigObject, fields: Con
     if (!fieldId) { addGap(graph, `field-id:${form.key}`, 'Form fields', 'Field definition has no identifier', false, form.key); continue; }
     const key = objectKey('formField', form.key, fieldId);
     const name = identity(field, v4 ? ['fieldName'] : ['Label', 'label']);
-    const obj = addObject(graph, 'formField', key, name, { fieldId, ...(v4 && str(field.formFieldId) ? { v4FormFieldId: str(field.formFieldId) } : {}) }, field, source, v4 ? 'resolved' : 'partial', evidence);
+    const obj = addObject(graph, 'formField', key, name, { fieldId, ...(v4 && str(field.formFieldId) ? { v4FormFieldId: str(field.formFieldId) } : {}) }, field, source, v4 ? 'resolved' : 'legacy', evidence);
     if (obj.status === 'conflict') addGap(graph, `field-conflict:${key}`, 'Form fields', 'Different v4 field definitions were returned for this form field', false, key);
     fieldKeys.set(fieldId, key);
     if (str(field.formFieldId)) fieldKeys.set(str(field.formFieldId), key);
@@ -210,5 +210,14 @@ export function attachFields(graph: ConfigGraph, form: ConfigObject, fields: Con
   }
   if (v4 && fields.length) form.status = 'resolved';
   else if (!fields.length) addGap(graph, `empty-fields:${form.key}:${source}`, 'Form fields', 'No field definitions returned', false, form.key);
+  else {
+    // v1.1 returns Concur's built-in fields only, and v4 never returns them, so
+    // their missing control type / list binding is terminal rather than a gap to
+    // retry. One aggregated note per form keeps the coverage list readable;
+    // the individual fields carry `legacy` instead of a status per gap.
+    addGap(graph, `legacy-fields:${form.key}`, 'Form fields',
+      `${fields.length} built-in field${fields.length === 1 ? '' : 's'} come from the v1.1 form definition; v4 does not expose control type, required flag or list binding for them, so this is their final state`,
+      false, form.key);
+  }
   return [...listIds];
 }

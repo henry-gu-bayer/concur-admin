@@ -1,6 +1,12 @@
 /** Shared contract for the local configuration-export workspace and runner. */
 export type ConfigObjectType = 'expenseGroup' | 'policy' | 'expenseType' | 'paymentType' | 'attendeeType' | 'form' | 'formField' | 'list' | 'listItem';
-export type ConfigStatus = 'resolved' | 'partial' | 'unresolved' | 'conflict';
+/**
+ * `legacy` marks an object whose definition is complete for what its source can
+ * ever provide: a v1.1 form field has no v4 metadata and never will, because v4
+ * only returns business fields, not Concur's built-in ones. It is a terminal
+ * state, not a gap awaiting another run.
+ */
+export type ConfigStatus = 'resolved' | 'partial' | 'unresolved' | 'conflict' | 'legacy';
 export type ConfigRecord = Record<string, unknown>;
 export interface ConfigObservation { source: string; retrievedAt: string; data: ConfigRecord; reportId?: string; expenseId?: string }
 export interface ConfigObject {

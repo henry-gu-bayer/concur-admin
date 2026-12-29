@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeJsonSnapshot } from './snapshotFiles';
+import { addExpenseType, addObject, attachFields, assignment } from './configExportGraph';
 import { configurationExportTest as runner } from './concurConfigurationExport';
 import * as sources from './configExportSources';
 import { localRoutePolicy } from './httpSafety';
@@ -376,6 +377,62 @@ describe('configuration export discovery', () => {
     attachFields(run, form, [{ fieldId: 'taxAuthorityId1', formFieldId: 'ff-9', fieldName: 'Tax Authority' }], 'Form Fields v4');
     expect(field.name).toBe('Tax Authority');
   });
+  it('records why a v4-only expense type cannot be searched instead of skipping it silently', () => {
+    // FXINC and friends are absent from the v3 group catalogue, and Reports v3
+    // filters on the v3 code. Probing the US production tenant returned HTTP 200
+    // with no records, so searching them is pointless — but the assignment must
+    // still explain itself.
+    const run = runner.createRun('us-uat', options);
+    const policy = Object.values(run.objects).find(obj => obj.type === 'policy')!;
+    addExpenseType(run, policy, { expenseTypeId: 'FXINC', expenseTypeName: 'Daily Allowance (Incidentals)' }, 'v4');
+    const typeKey = Object.values(run.objects).find(obj => obj.type === 'expenseType' && obj.sourceIds.v4 === 'FXINC')!.key;
+    run.pending = [];
+    runner.queueReportSearches(run);
+
+    // No probe is queued, because the v3 search cannot express this type.
+    expect(run.pending.some(task => task.expenseTypeKey === typeKey)).toBe(false);
+    const gap = Object.values(run.gaps).find(item => item.key === `v4-only:${typeKey}`)!;
+    expect(gap).toMatchObject({ retryable: false, stage: 'Find approved reports' });
+    expect(gap.reason).toMatch(/exists only in v4 \(FXINC\)/);
+    expect(gap.reason).toMatch(/cannot be discovered from a sample/);
+  });
+
+  it('marks a v1.1 form field legacy and explains it once per form', () => {
+    // v1.1 returns Concur's built-in fields; v4 never returns them, so the
+    // missing metadata is final rather than a gap worth retrying.
+    const run = runner.createRun('us-uat', options);
+    const form = addObject(run, 'form', 'form:legacy', 'Entry form', { v3: 'legacy' }, { formType: 'expenseEntry' }, 'Report', 'partial');
+    attachFields(run, form, [
+      { Id: 'Description', Label: 'BusinessPurpose' },
+      { Id: 'PatKey', Label: 'PaymentType' },
+    ], 'Expense Form Fields v1.1');
+
+    const fields = Object.values(run.objects).filter(obj => obj.type === 'formField');
+    expect(fields).toHaveLength(2);
+    expect(fields.every(field => field.status === 'legacy')).toBe(true);
+    // One aggregated note, not one per field.
+    const notes = Object.values(run.gaps).filter(gap => gap.key === `legacy-fields:${form.key}`);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].reason).toMatch(/2 built-in fields/);
+    expect(notes[0].retryable).toBe(false);
+  });
+
+  it('records a gap when a form is only known from the expense-type override', async () => {
+    const run = runner.createRun('us-uat', options);
+    const type = Object.values(run.objects).find(obj => obj.type === 'expenseType' && obj.sourceIds.v3Code)!;
+    type.sourceIds.v4 = 'v4-type';
+    const row = assignment(run, Object.values(run.objects).find(obj => obj.type === 'policy')!.key, type.key);
+    const source = { json: vi.fn(async () => [{ fieldId: 'custom09', fieldName: 'Something' }]), xml: vi.fn() };
+    await runner.processTask(run, {
+      kind: 'override-fields', key: 'override', assignmentKey: row.key,
+      expenseTypeKey: type.key, policyKey: row.policyKey, reportId: 'r1', expenseId: 'e1',
+    } as never, source as never);
+
+    const gap = Object.values(run.gaps).find(item => item.key === `override:${row.key}`)!;
+    expect(gap).toMatchObject({ retryable: false, stage: 'Form fields' });
+    expect(gap.reason).toMatch(/no form ID was returned/i);
+  });
+
   it('normalizes only compact and hyphenated UUID spellings for list binding identity', async () => {
     const { canonicalUuid, sameId } = await import('./configExportSources');
     expect(canonicalUuid('AABBCCDD11223344556677889900AABB')).toBe('aabbccdd-1122-3344-5566-77889900aabb');
