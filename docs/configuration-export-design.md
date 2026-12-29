@@ -161,11 +161,13 @@ References: [Expense Configuration v4](https://developer.concur.com/api-referenc
 
 ### 4.2 Search approved reports by expense type
 
-Use the v3 group catalogue to build one query per distinct expense type code with an outstanding assignment. Search across owners with the group ID, approval status and a fixed modification window. The optional country filter applies to the report. A country inferred from the group name is editable. The search requires no local user or Spend Profile snapshot.
+Use the v3 group catalogue to build one query per distinct expense type code with an outstanding assignment. `expenseTypeCode` matches a report containing at least one entry of that type, so a report is the only route to the entry form and its fields. The optional country filter applies to the report. A country inferred from the group name is editable. The search requires no local user or Spend Profile snapshot.
 
 ```http
-GET /api/v3.0/expense/reports?user=ALL&approvalStatusCode=A_APPR&expenseGroupConfigID={groupId}&expenseTypeCode={code}&countryCode={country}&modifiedDateAfter={start}&modifiedDateBefore={end}&limit=100
+GET /api/v3.0/expense/reports?user=ALL&approvalStatusCode=A_APPR&expenseGroupConfigID={groupId}&expenseTypeCode={code}&countryCode={country}&modifiedDateAfter={start}&modifiedDateBefore={end}&limit=1
 ```
+
+Each type is searched through a ladder of windows — 7, 30, 90, then 365 days — narrowest first, because a recent report is better evidence of the current configuration. A probe requests `limit=1`: one record proves the type has a sample, and only then is the full page fetched. When every window returns nothing the ladder repeats without `approvalStatusCode`, so a draft or returned report can still supply a form; such a form is marked `sampleApproval: "not approved"` and raises a gap so a reviewer can weigh it. If no report exists at any status, the type is recorded as a non-retryable gap rather than left silently unsampled.
 
 Omit `countryCode` for all countries. Use the group filters alone for missing header samples. Use v4 expense-type overrides for unobserved types when a verified expense provides an anchor. Only a v3 code from the catalogue can be used as `expenseTypeCode`. See [Reports v3](https://developer.concur.com/api-reference/expense/expense-report/v3.reports.html).
 
@@ -355,7 +357,7 @@ The defaults below are proposed to allow implementation planning while leaving t
 | --- | --- |
 | Navigation | Separate Configuration Export workspace plus a link from Expense Group Configuration |
 | List contents | Include every level and available item by default; allow metadata-only exports |
-| Report scan depth | Search approved reports modified in the last 90 days and allow a longer period and higher budget |
+| Report scan depth | Search a widening window (7 → 30 → 90 → 365 days) per expense type, approved reports first and any status as a marked fallback |
 | Group hierarchy | Exact selected group by default; optional verified descendants |
 | Form scope (confirmed) | Report Header and Expense Entry only. Allocation/Attendee/other form field and list retrieval excluded; preserve references already present in source responses, without coverage gaps. |
 | Export evidence | Sanitized metadata by default; source report references optional |

@@ -26,11 +26,13 @@ describe('configuration export discovery', () => {
     // The per-user discovery path is gone: nothing queues a user scan.
     expect(run.pending.some(task => task.kind === ('membership' as string) || task.kind === ('reports' as string))).toBe(false);
     expect(searches.map(task => new URLSearchParams(task.path!.split('?')[1]).get('expenseTypeCode'))).toEqual(['HOTEL', 'MEALS']);
+    // Each type starts with a one-record probe of the narrowest window.
+    expect(searches.every(task => task.probe && task.windowDays === 7 && new URLSearchParams(task.path!.split('?')[1]).get('limit') === '1')).toBe(true);
     const params = new URLSearchParams(searches[0].path!.split('?')[1]);
     expect(Object.fromEntries(params)).toMatchObject({
-      user: 'ALL', approvalStatusCode: 'A_APPR', expenseGroupConfigID: g.ID, countryCode: 'AT',
+      user: 'ALL', approvalStatusCode: 'A_APPR', expenseGroupConfigID: g.ID, countryCode: 'AT', limit: '1',
       modifiedDateBefore: run.startedAt.slice(0, 23),
-      modifiedDateAfter: new Date(Date.parse(run.startedAt) - 90 * 86400000).toISOString().slice(0, 23),
+      modifiedDateAfter: new Date(Date.parse(run.startedAt) - 7 * 86400000).toISOString().slice(0, 23),
     });
     const sample = { ID: 'shared', OwnerLoginID: 'test@example.test', PolicyID: 'legacy-policy', ApprovalStatusCode: 'A_APPR', Country: 'AT', LastModifiedDate: run.startedAt };
     const json = vi.fn(async (path: string): Promise<unknown> => {
@@ -52,8 +54,12 @@ describe('configuration export discovery', () => {
       run.pending = run.pending.filter(item => item !== task);
     };
     for (const search of searches) await process(search);
+    // Each probe returned records, so it queued the full page for the same window.
+    const pages = run.pending.filter(task => task.kind === 'report-page' && task.expenseTypeKey);
+    expect(pages.map(task => task.windowDays)).toEqual([7, 7]);
+    for (const page of pages) await process(page);
     expect(Object.keys(run.reports)).toEqual(['earlier', 'shared']);
-    expect(json).toHaveBeenCalledTimes(2);
+    expect(json).toHaveBeenCalledTimes(4);
     runner.scheduleReports(run);
     const inspect = run.pending.find(task => task.kind === 'inspect')!;
     expect(inspect.reportId).toBe('shared');
@@ -62,31 +68,111 @@ describe('configuration export discovery', () => {
     for (const task of run.pending.filter(task => task.kind === 'fields' || task.kind === 'report-page')) await process(task);
     runner.scheduleReports(run);
     expect(run.pending.some(task => task.kind === 'inspect')).toBe(false);
-    expect(json.mock.calls.filter(([path]) => path.includes('/expense/reports?'))).toHaveLength(2);
+    expect(json.mock.calls.filter(([path]) => path.includes('/expense/reports?'))).toHaveLength(4);
     expect(json.mock.calls.filter(([path]) => path.includes('identity/v4/Users?'))).toHaveLength(1);
     expect(runner.summary(run)).toMatchObject({ reportsInspected: 1, reportsAccepted: 1, assignmentsObserved: 3, listsKnown: 1 });
     expect(runner.exportPackage(run, false, false).collection.scope).toMatchObject({ approvalStatusCode: 'A_APPR', countryCode: 'AT' });
   });
 
-  it('preserves filters across pages and only searches uncovered types in the extended window', async () => {
+  it('advances the search window when a probe finds nothing, and stops once a type is covered', async () => {
     const run = runner.createRun('us-uat', options);
-    const task = run.pending.find(item => item.kind === 'report-search')!;
-    const source = { json: vi.fn(async () => ({ Items: [], NextPage: '/api/v3.0/expense/reports?offset=100' })), xml: vi.fn() };
-    await runner.processTask(run, task, source);
-    const page = run.pending.find(item => item.kind === 'report-page' && item.expenseTypeKey)!;
-    const params = new URLSearchParams(page.path!.split('?')[1]);
-    expect(Object.fromEntries(params)).toMatchObject({ expenseTypeCode: 'HOTEL', approvalStatusCode: 'A_APPR', expenseGroupConfigID: g.ID, offset: '100' });
-    expect(params.has('countryCode')).toBe(false);
-    const row = Object.values(run.assignments).find(a => a.expenseTypeKey === task.expenseTypeKey)!;
+    const probe = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey && item.windowDays === 7)!;
+    const typeKey = probe.expenseTypeKey!;
+    const empty = { json: vi.fn(async () => ({ Items: [] })), xml: vi.fn() };
+    await runner.processTask(run, probe, empty);
+    // No sample in 7 days: widen to 30 rather than stopping or fetching a page.
+    const wider = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey === typeKey && item.key !== probe.key)!;
+    expect(wider.windowDays).toBe(30);
+    expect(wider.probe).toBe(true);
+    expect(new URLSearchParams(wider.path!.split('?')[1]).get('approvalStatusCode')).toBe('A_APPR');
+
+    // A probe that does find a record asks for the full page of the same window.
+    const hit = { json: vi.fn(async () => ({ Items: [{ ID: 'r1', OwnerLoginID: 'x@example.test', PolicyID: 'legacy-policy', ApprovalStatusCode: 'A_APPR' }] })), xml: vi.fn() };
+    await runner.processTask(run, wider, hit);
+    const page = run.pending.find(item => item.kind === 'report-page' && item.expenseTypeKey === typeKey)!;
+    expect(page.windowDays).toBe(30);
+    expect(page.probe).toBe(false);
+    expect(new URLSearchParams(page.path!.split('?')[1]).get('limit')).toBe('100');
+
+    // Once a type is covered, an extended lookback only queues searches for the
+    // types that still have no evidence. MEALS is still uncovered, but its
+    // narrowest probe is already queued, so nothing new is added for it; what
+    // matters is that HOTEL (now covered) is never re-queued.
+    const row = Object.values(run.assignments).find(a => a.expenseTypeKey === typeKey)!;
     row.observedFormKeys = ['observed'];
-    await runner.processTask(run, page, source);
-    expect(source.json).toHaveBeenCalledTimes(1);
+    const before = run.pending.length;
     run.options.lookbackDays = 120;
     runner.queueReportSearches(run, 90);
-    const next = run.pending.filter(item => item.kind === 'report-search' && item.key.includes(':120:'));
-    expect(next).toHaveLength(1);
-    expect(next[0].path).toContain('expenseTypeCode=MEALS');
-    expect(new URLSearchParams(next[0].path!.split('?')[1]).get('modifiedDateBefore')).toBe(params.get('modifiedDateAfter'));
+    const added = run.pending.slice(before);
+    expect(added.every(item => !String(item.expenseTypeKey ?? '').includes('HOTEL'))).toBe(true);
+    expect(run.pending.some(item => String(item.path ?? '').includes('expenseTypeCode=MEALS'))).toBe(true);
+  });
+
+  it('walks approved windows, then retries without the approval filter, then records a gap', async () => {
+    const run = runner.createRun('us-uat', options);
+    const empty = { json: vi.fn(async () => ({ Items: [] })), xml: vi.fn() };
+    const typeKey = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey)!.expenseTypeKey!;
+    const windows: Array<{ days: number; approval: string }> = [];
+    for (let step = 0; step < 20; step += 1) {
+      const probe = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey === typeKey);
+      if (!probe) break;
+      windows.push({ days: probe.windowDays!, approval: probe.approval! });
+      await runner.processTask(run, probe, empty);
+      run.pending = run.pending.filter(item => item !== probe);
+    }
+    // Approved windows widen first, then the same ladder runs unfiltered.
+    expect(windows.map(w => `${w.approval}:${w.days}`)).toEqual([
+      'approved:7', 'approved:30', 'approved:90', 'approved:365',
+      'any:7', 'any:30', 'any:90', 'any:365',
+    ]);
+    // Giving up is recorded, not silent.
+    const gap = Object.values(run.gaps).find(item => item.key === `no-sample:${typeKey}`)!;
+    expect(gap).toMatchObject({ retryable: false });
+    expect(gap.reason).toMatch(/no report contains an entry of expense type/i);
+  });
+
+  it('keeps a form found on an unapproved report but marks it for review', async () => {
+    const run = runner.createRun('us-uat', { ...options, candidateCountry: 'AT' });
+    const probe = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey && item.windowDays === 7)!;
+    const typeKey = probe.expenseTypeKey!;
+    const draft = { ID: 'draft', OwnerLoginID: 'x@example.test', PolicyID: 'legacy-policy', ApprovalStatusCode: 'A_PEND', Country: 'AT', LastModifiedDate: run.startedAt };
+    const source = {
+      json: vi.fn(async (path: string): Promise<unknown> => {
+        if (path.includes('/expense/reports?')) {
+          // The approved pass returns nothing; the unfiltered pass returns a draft.
+          return { Items: path.includes('approvalStatusCode=A_APPR') ? [] : [draft] };
+        }
+        if (path.includes('identity/v4/Users?')) return { Resources: [{ id: 'owner', userName: 'x@example.test' }] };
+        if (path.includes('/groupconfigs')) return { hierarchyNodeId: g.ID, policies: [{ policyId: 'legacy-policy', policyName: 'Travel' }] };
+        if (path.endsWith('/reports/draft')) return { hierarchyNodeId: g.ID, policyId: 'legacy-policy', reportFormId: 'header' };
+        if (path.includes('/expense/entries?')) return { Items: [{ ExpenseTypeCode: 'HOTEL', ExpenseID: 'e1', FormID: 'entry' }] };
+        if (path.endsWith('/formFields')) return [{ fieldId: 'Custom11' }];
+        throw new Error(path);
+      }),
+      xml: vi.fn(),
+    };
+    // Walk the approved ladder to exhaustion; it finds nothing.
+    for (let step = 0; step < 4; step += 1) {
+      const next = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey === typeKey && item.approval === 'approved')!;
+      await runner.processTask(run, next, source);
+      run.pending = run.pending.filter(item => item !== next);
+    }
+    // Only then does the unfiltered ladder start, again at the narrowest window.
+    const anyProbe = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey === typeKey && item.approval === 'any')!;
+    expect(anyProbe).toBeDefined();
+    expect(anyProbe.windowDays).toBe(7);
+    await runner.processTask(run, anyProbe, source);
+    const page = run.pending.find(item => item.kind === 'report-page' && item.expenseTypeKey === typeKey && item.approval === 'any')!;
+    await runner.processTask(run, page, source);
+    expect(run.reports.draft.approval).toBe('any');
+    runner.scheduleReports(run);
+    const inspect = run.pending.find(item => item.kind === 'inspect');
+    expect(inspect).toBeDefined();
+    await runner.processTask(run, inspect!, source);
+    const form = Object.values(run.objects).find(obj => obj.type === 'form' && obj.sourceIds.v4 === 'header')!;
+    expect(form.definition.sampleApproval).toBe('not approved');
+    expect(form.status).toBe('partial');
+    expect(Object.values(run.gaps).some(gap => gap.key === `unapproved:${form.key}`)).toBe(true);
   });
 
   it('resumes a filtered page after the report limit and rejects a report from another group', async () => {

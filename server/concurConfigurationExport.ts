@@ -14,10 +14,12 @@ import { addEdge, addExpenseType, addGap, addGroupCatalogue, addObject, assignme
 import { allowedFormTypes, canonicalUuid, createExportSource, enc, expenseBase, formsBase, groupBase, identity, listRecords, nextPage, record, records, same, sameId, str, xmlCollection, type ExportSource } from './configExportSources';
 
 type TaskKind = 'report-search' | 'report-page' | 'group-refresh' | 'attendee-types' | 'catalogue' | 'user-types' | 'known-report' | 'inspect' | 'entries' | 'fields' | 'legacy-fields' | 'override-fields' | 'list' | 'list-items';
-interface Task { key: string; kind: TaskKind; path?: string; userId?: string; loginId?: string; reportId?: string; expenseId?: string; formKey?: string; listId?: string; parentId?: string; level?: number; policyKey?: string; policyV3?: string; expenseTypeKey?: string; assignmentKey?: string; formType?: 'reportHeader' | 'expenseEntry' }
+interface Task { key: string; kind: TaskKind; path?: string; userId?: string; loginId?: string; reportId?: string; expenseId?: string; formKey?: string; listId?: string; parentId?: string; level?: number; policyKey?: string; policyV3?: string; expenseTypeKey?: string; assignmentKey?: string; formType?: 'reportHeader' | 'expenseEntry'; approval?: 'approved' | 'any'; windowDays?: number; probe?: boolean }
 interface ReportCandidate {
   reportId: string; userId: string; loginId: string; date: string; policyV3?: string;
   targets?: string[];
+  /** How the report was found; an unapproved sample yields lower-confidence forms. */
+  approval?: 'approved' | 'any';
 }
 interface ConfigRun extends ConfigGraph {
   version: 1; id: string; entityId: string; groupId: string; groupName: string; state: ConfigJobState; startedAt: string; updatedAt: string;
@@ -99,26 +101,102 @@ function searchTargets(run: ConfigRun, expenseTypeKey?: string) {
   return Object.values(run.assignments).filter(row => row.expenseTypeKey === expenseTypeKey && !observed(row));
 }
 
-function queueReportSearches(run: ConfigRun, previousDays = 0) {
-  const { lookbackDays, candidateCountry } = run.options;
+/**
+ * Windows tried in order for one expense type, narrowest first.
+ *
+ * `expenseTypeCode` matches a report that contains at least one entry of that
+ * type (Concur Reports v3), so a report is the only route to an entry form and
+ * its fields. A recent report is the better evidence of the current
+ * configuration, so each window is tried before widening to the next.
+ */
+const SEARCH_WINDOWS_DAYS = [7, 30, 90, 365] as const;
+
+/**
+ * Approval status to request. Approved reports are preferred because they were
+ * reviewed and their forms are the ones actually in use; when no approved
+ * report exists for a type the search is repeated without the filter, and the
+ * resulting form is marked as coming from an unapproved sample.
+ */
+type SearchApproval = 'approved' | 'any';
+
+function reportSearchPath(run: ConfigRun, options: {
+  days: number; approval: SearchApproval; expenseTypeKey?: string; limit?: number; probe?: boolean;
+}): string {
   const date = (days: number) => new Date(Date.parse(run.startedAt) - days * 86_400_000).toISOString().slice(0, 23);
   const params = new URLSearchParams({
-    user: 'ALL', limit: '100', approvalStatusCode: 'A_APPR', expenseGroupConfigID: run.groupId,
-    modifiedDateAfter: date(lookbackDays), modifiedDateBefore: date(previousDays),
+    user: 'ALL', limit: String(options.limit ?? 100), expenseGroupConfigID: run.groupId,
+    // A probe asks only whether any report exists; one record answers that.
+    modifiedDateAfter: date(options.days), modifiedDateBefore: date(0),
   });
-  if (candidateCountry) params.set('countryCode', candidateCountry);
+  if (options.approval === 'approved') params.set('approvalStatusCode', 'A_APPR');
+  if (run.options.candidateCountry) params.set('countryCode', run.options.candidateCountry);
+  if (options.expenseTypeKey) params.set('expenseTypeCode', run.objects[options.expenseTypeKey].sourceIds.v3Code);
+  return '/api/v3.0/expense/reports?' + params;
+}
+
+function queueSearch(run: ConfigRun, task: { expenseTypeKey?: string; days: number; approval: SearchApproval; probe: boolean; limit: number }) {
+  const key = ['search', task.approval, task.days, task.expenseTypeKey ?? 'headers', task.probe ? 'probe' : 'page'].join(':');
+  queue(run, {
+    kind: task.probe ? 'report-search' : 'report-page', key,
+    expenseTypeKey: task.expenseTypeKey, approval: task.approval, windowDays: task.days, probe: task.probe,
+    path: reportSearchPath(run, { days: task.days, approval: task.approval, expenseTypeKey: task.expenseTypeKey, limit: task.limit }),
+  });
+}
+
+function queueReportSearches(run: ConfigRun, previousDays = 0) {
+  const { lookbackDays } = run.options;
   const types = new Set<string>();
   for (const row of Object.values(run.assignments)) {
     if (!observed(row) && row.expenseTypeKey && run.objects[row.expenseTypeKey]?.sourceIds.v3Code) types.add(row.expenseTypeKey);
   }
   // A policy without searchable types still needs a header sample.
   if (searchTargets(run).length) {
-    queue(run, { kind: 'report-page', key: 'headers:' + lookbackDays, path: '/api/v3.0/expense/reports?' + params });
+    queueSearch(run, { days: Math.max(lookbackDays, previousDays), approval: 'approved', probe: false, limit: 100 });
   }
   for (const expenseTypeKey of types) {
-    params.set('expenseTypeCode', run.objects[expenseTypeKey].sourceIds.v3Code);
-    queue(run, { kind: 'report-search', key: 'search:' + lookbackDays + ':' + expenseTypeKey, expenseTypeKey, path: '/api/v3.0/expense/reports?' + params });
+    // Probe the narrowest window first: one record is enough to prove the type
+    // has a sample, and only then is the full page worth fetching.
+    queueSearch(run, { expenseTypeKey, days: SEARCH_WINDOWS_DAYS[0], approval: 'approved', probe: true, limit: 1 });
   }
+}
+
+/**
+ * Move one step along the search ladder after a window returned nothing.
+ *
+ * Order: widen the window while staying on approved reports, then start over at
+ * the narrowest window without the approval filter, and only then give up. The
+ * terminal state is a gap rather than silence, so an expense type with no
+ * sample anywhere stays visible in the coverage report.
+ */
+/**
+ * Record that a form was discovered from a report that is not approved. The
+ * object keeps its data; the marker lets the export distinguish "the form in
+ * use" from "the form on a draft report".
+ */
+function markUnapprovedSample(run: ConfigRun, form: ConfigObject, reportId: string) {
+  form.definition.sampleApproval = 'not approved';
+  form.definition.sampleReportId = reportId;
+  if (form.status === 'resolved') form.status = 'partial';
+  addGap(run, `unapproved:${form.key}`, 'Inspect reports', 'Form discovered from a report that is not approved; verify against the current configuration', false, form.key);
+}
+
+function queueNextSearchWindow(run: ConfigRun, task: Task) {  const index = SEARCH_WINDOWS_DAYS.indexOf(task.windowDays as typeof SEARCH_WINDOWS_DAYS[number]);
+  const next = SEARCH_WINDOWS_DAYS[index + 1];
+  if (next !== undefined) {
+    queueSearch(run, { expenseTypeKey: task.expenseTypeKey, days: next, approval: task.approval!, probe: true, limit: 1 });
+    return;
+  }
+  if (task.approval === 'approved') {
+    event(run, stages['report-search'], 'No approved report found; searching any status');
+    queueSearch(run, { expenseTypeKey: task.expenseTypeKey, days: SEARCH_WINDOWS_DAYS[0], approval: 'any', probe: true, limit: 1 });
+    return;
+  }
+  if (!task.expenseTypeKey) return;
+  const row = Object.values(run.assignments).find(entry => entry.expenseTypeKey === task.expenseTypeKey && !observed(entry));
+  const name = run.objects[task.expenseTypeKey]?.name ?? task.expenseTypeKey;
+  addGap(run, `no-sample:${task.expenseTypeKey}`, 'Find approved reports', `No report contains an entry of expense type ${name} in the last ${SEARCH_WINDOWS_DAYS[SEARCH_WINDOWS_DAYS.length - 1]} days, at any approval status; its entry form cannot be discovered from a sample`, false, task.expenseTypeKey);
+  event(run, stages['report-search'], `${name}: no sample report found in any window`);
+  if (row) { row.reason = 'No sample report contains this expense type'; }
 }
 
 function needsInspection(run: ConfigRun, report: ReportCandidate) {
@@ -127,11 +205,17 @@ function needsInspection(run: ConfigRun, report: ReportCandidate) {
 }
 
 function scheduleReports(run: ConfigRun) {
-  if (run.reportsInspected >= run.options.maxReports || run.pending.some(task =>
-    ['report-search', 'known-report', 'inspect', 'entries', 'fields', 'legacy-fields'].includes(task.kind))) return;
-  const candidates = Object.values(run.reports).filter(report => needsInspection(run, report));
-  candidates.sort((a, b) => b.date.localeCompare(a.date) || a.reportId.localeCompare(b.reportId));
-  const report = candidates[0];
+  // Searches that are still running can add candidates, so inspecting now would
+  // race them. A report that is already known, though, must not wait for other
+  // expense types to finish searching — the ladder can leave searches queued
+  // for a long time while a usable sample sits unexamined.
+  if (run.reportsInspected >= run.options.maxReports) return;
+  const searching = run.pending.some(task => ['report-search', 'known-report', 'inspect', 'entries', 'fields', 'legacy-fields'].includes(task.kind));
+  const ready = Object.values(run.reports).filter(report => needsInspection(run, report));
+  if (!ready.length) return;
+  if (searching && !ready.some(report => report.targets?.length)) return;
+  ready.sort((a, b) => b.date.localeCompare(a.date) || a.reportId.localeCompare(b.reportId));
+  const report = ready[0];
   if (report) queue(run, { kind: 'inspect', key: 'inspect:' + report.reportId, ...report });
 }
 function queueForm(run: ConfigRun, form: ConfigObject, reportId: string, expenseId?: string, policyKey?: string) {
@@ -248,15 +332,27 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       if (!targets.length) break;
       const data = await source.json(task.path!);
       const items = listRecords(data, 'Items');
+      let matched = 0;
       for (const item of items) {
         const reportId = str(item.ID);
         const loginId = str(item.OwnerLoginID).trim();
         const policyV3 = str(item.PolicyID);
         const matches = targets.filter(row => same(run.objects[row.policyKey].sourceIds.v3, policyV3));
-        if (!matches.length || !reportId || !loginId || str(item.ApprovalStatusCode) !== 'A_APPR') continue;
+        // Approval was requested in the query for the approved pass; a report
+        // returned by the unfiltered pass is kept as a lower-confidence sample.
+        if (!matches.length || !reportId || !loginId) continue;
+        if (task.approval === 'approved' && str(item.ApprovalStatusCode) !== 'A_APPR') continue;
         if (run.options.candidateCountry && !same(str(item.Country), run.options.candidateCountry)) continue;
-        const report = run.reports[reportId] ??= { reportId, loginId, policyV3, date: str(item.LastModifiedDate), userId: '', targets: [] };
+        const report = run.reports[reportId] ??= { reportId, loginId, policyV3, date: str(item.LastModifiedDate), userId: '', targets: [], approval: task.approval === 'approved' ? 'approved' : 'any' };
         if (report.targets) report.targets = [...new Set([...report.targets, ...matches.map(row => row.key)])];
+        matched += 1;
+      }
+      if (task.probe) {
+        // A probe only asked whether a sample exists. Advance the ladder when it
+        // does not, so a type with no report is not silently left unsampled.
+        if (matched > 0) queueSearch(run, { expenseTypeKey: task.expenseTypeKey, days: task.windowDays!, approval: task.approval!, probe: false, limit: 100 });
+        else queueNextSearchWindow(run, task);
+        break;
       }
       const next = nextPage(data, task.path!);
       if (next) {
@@ -268,8 +364,12 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
         }
         if (params.toString() === task.path!.split('?')[1]) throw new Error('Report pagination did not advance');
         queuePage(run, { ...task, kind: 'report-page' }, '/api/v3.0/expense/reports?' + params);
+      } else if (matched === 0 && task.expenseTypeKey) {
+        // The probe found a sample but the full page had none in scope (a
+        // country or policy mismatch); continue the ladder rather than stop.
+        queueNextSearchWindow(run, task);
       }
-      event(run, stages[task.kind], (task.expenseTypeKey ? run.objects[task.expenseTypeKey].name : 'Report headers') + ': ' + items.length + ' approved reports returned');
+      event(run, stages[task.kind], (task.expenseTypeKey ? run.objects[task.expenseTypeKey].name : 'Report headers') + ': ' + items.length + ' ' + (task.approval === 'approved' ? 'approved ' : '') + 'reports returned');
       break;
     }
     case 'known-report': {
@@ -309,14 +409,23 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       const policy = reconcileReportPolicy(run, task.policyV3 ?? '', str(report.policyId)) ?? policyForReport(run, str(report.policyId));
       if (!policy) { addGap(run, `report-policy:${task.reportId}`, 'Inspect reports', 'Report policy is outside or unmapped in the selected group catalogue'); break; }
       run.reportsAccepted++;
+      // A form discovered from a report that is not approved is kept, but the
+      // fact that its source was unapproved travels with the object so a
+      // reviewer can weigh the evidence.
+      const unapproved = run.reports[task.reportId!]?.approval === 'any';
       const formId = str(report.reportFormId);
-      if (formId) queueForm(run, observeForm(run, assignment(run, policy.key), formId, 'reportHeader', 'Reports v4', { reportId: task.reportId! }), task.reportId!, undefined, policy.key);
+      if (formId) {
+        const form = observeForm(run, assignment(run, policy.key), formId, 'reportHeader', 'Reports v4', { reportId: task.reportId! });
+        if (unapproved) markUnapprovedSample(run, form, task.reportId!);
+        queueForm(run, form, task.reportId!, undefined, policy.key);
+      }
       else addGap(run, `header:${task.reportId}`, 'Inspect reports', 'Report header form ID is unavailable', false, policy.key);
       queue(run, { kind: 'entries', key: `entries:${task.reportId}`, reportId: task.reportId, policyKey: policy.key, path: `/api/v3.0/expense/entries?${new URLSearchParams({ reportID: task.reportId!, user: task.loginId!, limit: '100' })}` });
       break;
     }
     case 'entries': {
       const data = await source.json(task.path!);
+      const unapproved = run.reports[task.reportId!]?.approval === 'any';
       for (const entry of listRecords(data, 'Items')) {
         const code = str(entry.ExpenseTypeCode); const expenseType = expenseTypeForPolicy(run, task.policyKey!, code);
         const formId = str(entry.FormID); const expenseId = str(entry.ExpenseID);
@@ -324,6 +433,7 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
         run.anchors ??= {};
         run.anchors[task.policyKey!] ??= { reportId: task.reportId!, expenseId };
         const form = observeForm(run, assignment(run, task.policyKey!, expenseType.key), formId, 'expenseEntry', 'Entries v3', { reportId: task.reportId!, expenseId });
+        if (unapproved) markUnapprovedSample(run, form, task.reportId!);
         queueForm(run, form, task.reportId!, expenseId, `${task.policyKey}:${expenseType.key}`);
       }
       queuePage(run, task, nextPage(data, task.path!));
