@@ -15,6 +15,8 @@ export interface ConfigAssignment {
 export interface ConfigGap { key: string; objectKey?: string; stage: string; reason: string; retryable: boolean }
 export interface ConfigExportOptions {
   groupId: string; lookbackDays: number; maxUsers: number; maxReports: number; maxRequests: number;
+  /** Absent on historical checkpoints that used per-user discovery. */
+  reportSearch?: 'approvedByExpenseType';
   includeInactive: boolean; candidateCountry: string; candidateCompanyCode: string; scanReports: boolean; listItems: boolean; refresh: boolean; reportIds: string[];
 }
 export type ConfigJobState = 'running' | 'pausing' | 'paused' | 'cancelling' | 'cancelled' | 'interrupted' | 'finished' | 'failed';

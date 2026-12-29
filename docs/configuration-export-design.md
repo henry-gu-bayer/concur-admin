@@ -40,8 +40,8 @@ The initial screen has a searchable Expense Group selector, including source IDs
 | Include child groups | Off; show only when a reliable hierarchy can be retrieved |
 | Form types | Report Header and Expense Entry (fixed first-release scope) |
 | Report discovery | Automatic when in-scope configuration metadata has gaps |
-| Report date range | Last 90 days initially; option to extend to 12 months or a custom range |
-| User scope | Active users first; optional inclusion of inactive/historical users |
+| Report date range | Reports modified within the last 90 days by default; extend the lookback on resume |
+| Report scope | Approved reports in the selected expense group, with an optional report country |
 | List items | Include all levels and all available items for referenced lists |
 | Refresh policy | Reuse verified local data where appropriate, with visible timestamps; `Refresh from API` for a new collection |
 | Scan limits | Proposed initial budget of 100 matching reports inspected, configurable; report and API request budgets displayed before starting |
@@ -132,8 +132,8 @@ flowchart TD
     START[Select entity and Expense Group] --> CFG[1. Load group configuration and expected assignments]
     CFG --> FORMS[2. Load form catalogue and fields]
     FORMS --> CHECK{Missing form assignment or list binding?}
-    CHECK -->|Yes| USERS[3. Discover and verify group users]
-    USERS --> REPORTS[4. Select recent reports and validate group/policy]
+    CHECK -->|Yes| USERS[3. Search approved reports by expense type]
+    USERS --> REPORTS[4. Resolve the selected owner and validate group/policy]
     REPORTS --> FIELDS[5. Resolve entry/header form fields]
     FIELDS --> LISTS[6. Resolve referenced lists and items]
     CHECK -->|No| LISTS
@@ -159,19 +159,23 @@ flowchart TD
 
 References: [Expense Configuration v4](https://developer.concur.com/api-reference/expense/expense-config/v4.expense.config.html), [Expense Form v1.1](https://developer.concur.com/api-reference/expense/expense-report/expense-form.html), [Expense Form Field v1.1](https://developer.concur.com/api-reference/expense/expense-report/expense-form-field.html).
 
-### 4.2 Discover group users only when necessary
+### 4.2 Search approved reports by expense type
 
-Reuse the selected entity's complete Identity and Spend Profile snapshots. Start with active users. A company code, country or Spend custom-field criterion may prioritize candidates. A candidate restriction must be included in the coverage report. Verify membership via `GET /expenseconfig/v4/users/{userId}/groupconfigs` and match the exact `hierarchyNodeId`; include descendants only under the explicitly selected hierarchy scope. A failed membership request leaves the user unverified. This design assumes no verified direct group-to-users query is available yet. A documented authoritative reverse lookup may replace or supplement the candidate pass after validation.
+Use the v3 group catalogue to build one query per distinct expense type code with an outstanding assignment. Search across owners with the group ID, approval status and a fixed modification window. The optional country filter applies to the report. A country inferred from the group name is editable. The search requires no local user or Spend Profile snapshot.
 
-Persist minimal membership evidence (source UUID, group ID, retrieval time and result) in the local run. Cache successes for reuse with visible age and allow explicit refresh. Record the candidate universe, successful and failed membership checks, and exclusions. For a bounded run, the user can expand the candidate set or include historical users. A current membership scan may miss historical reports owned by users who moved out of the group. Known Report IDs and an optional historical-user pass help cover these gaps.
+```http
+GET /api/v3.0/expense/reports?user=ALL&approvalStatusCode=A_APPR&expenseGroupConfigID={groupId}&expenseTypeCode={code}&countryCode={country}&modifiedDateAfter={start}&modifiedDateBefore={end}&limit=100
+```
+
+Omit `countryCode` for all countries. Use the group filters alone for missing header samples. Use v4 expense-type overrides for unobserved types when a verified expense provides an anchor. Only a v3 code from the catalogue can be used as `expenseTypeCode`. See [Reports v3](https://developer.concur.com/api-reference/expense/expense-report/v3.reports.html).
 
 ### 4.3 Progressive report discovery
 
-Collect report lists for verified users with `GET /api/v3.0/expense/reports?user={loginId}&createDateAfter=...&createDateBefore=...&limit=100`. Follow every page in each selected date window. Sort retrieved results by create date descending rather than assuming the upstream order. Query date windows newest first; freeze the end time for a run and deduplicate report IDs across windows.
+Deduplicate by report ID across searches. Prioritize the most recently modified reports among the returned candidates. Retain the original filters when advancing a page. Skip a pending page as soon as its assignments have evidence. An extended lookback searches the additional period for uncovered assignments. Previously saved user-based runs keep their original scope on resume.
 
-Inspect the latest candidate report per user first, preferring policies with outstanding assignments. Retrieve the v4 report header with `/expensereports/v4/users/{userId}/context/TRAVELER/reports/{reportId}`. Validate the actual report's group node and policy. Discard it as group evidence if it belongs to another group; a policy outside the current catalogue is stored separately as a historical observation. Use the header's report form reference for enrichment. Its allocation form ID may be retained as an informational property, without creating field or list retrieval work. Retrieve all entries of accepted reports from `/api/v3.0/expense/entries?reportID={reportId}&user={loginId}&limit=100`, following pagination. Use `FormID`, `ExpenseTypeCode` and the v4-compatible `ExpenseID` to construct the observed relationship and request field metadata.
+Resolve the selected report owner's UUID from `OwnerLoginID` and reuse it for other reports by the same owner. Load the v4 group configuration once to establish the hierarchy and policy IDs. Verify the report with `/expensereports/v4/users/{userId}/context/TRAVELER/reports/{reportId}` before reading entries. Explicit report IDs are checked separately from the automated search.
 
-After the initial pass, scan additional recent reports or extend the date window for uncovered policy/expense-type pairs. Prioritize reports likely to contain uncovered expense types using the v3 report search's supported filters where available; validate their actual entries. Reuse already retrieved local Report Batch results when their IDs, scope and age are suitable, fetching only missing evidence. Report Batch may supply a useful header and expenses but currently does not persist complete form-field metadata, so these still require enrichment.
+Read the accepted report's entries from `/api/v3.0/expense/entries?reportID={reportId}&user={loginId}&limit=100` and follow entry pagination. A single report can establish several assignments. Use each actual entry's `FormID`, `ExpenseTypeCode` and `ExpenseID` for the v4 field lookup. A search filter alone cannot establish an assignment.
 
 Store observed assignments using the verified group, policy, expense type, form and observation context. Preserve multiple form variants for the same assignment rather than arbitrarily merging them. A report sample demonstrates an observed relationship; it cannot by itself certify the newest administrative assignment. When current applicability is uncertain, retain the observation timestamp and show `Observed — current assignment unverified`.
 
@@ -218,7 +222,7 @@ On the Activity tab, present a compact vertical stage list and a recent-event ta
 | --- | --- | --- |
 | Group and policies | 3 policies / 24 expense-type assignments | Completed |
 | Form catalogue | 17 candidate forms inspected | Completed |
-| Group users | 120/180 candidates checked, 26 matched | Running |
+| Report search | Approved reports modified within 90 days | Running |
 | Report sampling | 42 accepted / 48 inspected | Running |
 | Form enrichment | 18/24 observed expense-type assignments | Running |
 | Lists and items | 5/7 known list IDs resolved | Running |
@@ -226,7 +230,7 @@ On the Activity tab, present a compact vertical stage list and a recent-event ta
 
 Show activity entries such as `14:31:08 · Hotel · Entry form metadata retrieved` or `14:31:16 · Cost Center list · page 3 retrieved`. Redact employee names/login IDs in ordinary progress unless the administrator opens the source evidence inspector. A `View API log` link uses the existing API logs for troubleshooting. Update progress independently of navigation through server polling or SSE plus a durable checkpoint.
 
-Define counters explicitly: candidates checked / candidates selected; matched group users; reports listed, inspected, accepted or excluded; expected assignment count and assignment coverage; field definition and list-binding outcomes; discovered lists, completed trees and item counts; request count, retry count and remaining budget. Keep each stage's own denominator. Compare against the actual scope and mark unbounded discovery as such. A 100% scan-stage completion never implies that unknown configuration was recovered.
+Define counters explicitly: report filters and date window; distinct reports listed, inspected, accepted or excluded; expected assignment count and assignment coverage; field definition and list-binding outcomes; discovered lists, completed trees and item counts; request count, retry count and remaining budget. Keep each stage's own denominator. Compare against the actual scope and mark unbounded discovery as such. A 100% scan-stage completion never implies that unknown configuration was recovered.
 
 The job tracks `queued`, `running`, `pausing`, `paused`, `retrying`, `cancelled`, `interrupted`, `finished` and `failed`. The result independently tracks coverage. A pause or cancel stops scheduling new calls and checkpoints safely. Resume processes remaining work and skips already committed results. On transient errors and 429 responses, honor retry delays and existing backoff rules. On 401, refresh the token using the existing server flow; on permission errors or exhausted retries, retain the gap. Avoid retry loops on deterministic failures. Use bounded concurrency and per-entity request budgets; keep the same limits across this job's workers.
 
@@ -240,7 +244,7 @@ Distinguish the following from job completion:
 - **Assignment coverage:** expected combinations with at least one independently established form reference, and counts of provisional, historical, conflicted and unknown assignments. Report-observed coverage is displayed separately from confirmed current assignment coverage.
 - **Definition coverage:** identified forms retrieved, v1.1 and v4 availability, field metadata retrieved and any context variants. Field rights are effective access from the observed context. All-role access cannot be certified through one sample.
 - **List coverage:** all known `listId` bindings resolved, complete item trees obtained where requested, and list-type fields whose binding is unknown. Exclude explicitly non-list fields from the list-binding denominator; unresolved field definitions can conceal additional list references.
-- **Scan scope:** available users, report period, budget, exclusions, inaccessible API calls, external lists and unavailable metadata. Record Allocation, Attendee and other form types as out of scope; they do not enter assignment, definition or list denominators, and cannot cause a partial result.
+- **Scan scope:** approval status, report country, modification period, budget, exclusions, inaccessible API calls, external lists and unavailable metadata. Record Allocation, Attendee and other form types as out of scope; they do not enter assignment, definition or list denominators, and cannot cause a partial result.
 
 Use statuses `resolved`, `partial`, `unresolved`, `conflict`, and `notApplicable` for individual tasks. A run covering all known requirements may show `Retrieved within selected scope`. If configuration completeness cannot be assessed from public APIs, preserve a scope-level `requiresAdminReview` flag. Never turn an unsampled assignment, an API failure or an unknown count into a resolved row. Assignment and definition coverage need not have equal percentages.
 
@@ -327,7 +331,7 @@ Use shared domain identifiers and types. Reuse existing API implementations by e
 
 1. **API pilot:** use a small, authorized Bayer Austria source sample to verify company-level group lookup, membership, policy/type ID mapping, form ID mapping, the v4 metadata overrides and list-level traversal. Verify availability of relevant read scopes and record unsupported paths. A failed pilot must remain visible in the design and coverage model.
 2. **Configuration-only explorer:** add navigation, group selection, current catalogue collection, form catalogue and initial relationship graph, Inventory and gaps; confirm results against the existing Expense Group Configuration page.
-3. **Progressive enrichment:** add resumable group-user verification, report discovery, v4 form fields and list dependency collection, with Activity and targeted retry/scan extension. Expose results as each coherent revision becomes available.
+3. **Progressive enrichment:** add resumable approved report discovery, v4 form fields and list dependency collection, with Activity and targeted retry/scan extension. Expose results as each coherent revision becomes available.
 4. **Export and validation:** finalize schema, partial export review, deterministic download, dependency validation and documentation of scope limitations. Test a representative group end-to-end before considering the feature implemented.
 
 Acceptance checks:
@@ -351,7 +355,7 @@ The defaults below are proposed to allow implementation planning while leaving t
 | --- | --- |
 | Navigation | Separate Configuration Export workspace plus a link from Expense Group Configuration |
 | List contents | Include every level and available item by default; allow metadata-only exports |
-| Report scan depth | Start with active users and 90 days, use targeted progressive scanning, let the user extend the period and budget |
+| Report scan depth | Search approved reports modified in the last 90 days and allow a longer period and higher budget |
 | Group hierarchy | Exact selected group by default; optional verified descendants |
 | Form scope (confirmed) | Report Header and Expense Entry only. Allocation/Attendee/other form field and list retrieval excluded; preserve references already present in source responses, without coverage gaps. |
 | Export evidence | Sanitized metadata by default; source report references optional |
@@ -361,7 +365,7 @@ The most consequential implementation dependency is the API pilot. It will estab
 
 ## 11. First implementation and UAT API pilot
 
-The implemented workspace follows the confirmed Header/Entry-only scope. A selected group can use a local Spend Profile country or company code to narrow the candidate set. These candidate filters are recorded with the run; group membership is still confirmed using the group API. Large lists have a dedicated page checkpoint store. Resume can extend the API/user/report budgets and lookback window and can add item retrieval to a metadata-only run.
+The implemented workspace follows the confirmed Header/Entry-only scope. New runs use the approved report search in section 4.2. The original UAT pilot below used local user candidates. Large lists have a dedicated page checkpoint store. Resume can extend the API and report budgets and lookback window and can add item retrieval to a metadata-only run.
 
 A small read-only US UAT pilot for Bayer Austria (10 verified users, a three-year date window, two accepted reports) produced 40 expected assignment rows. Two assignments were observed from report/entry IDs. All 40 returned v4 field metadata after the expense-type override was used for the remaining rows. Four distinct referenced list definitions were resolved. This is metadata coverage within the selected source scope, not proof of the form ID or its current assignment for the 38 override-only rows. The override returned field definitions and did not expose a form ID; the UI and JSON preserve that distinction. The metadata run was resumed with list items enabled. At the deliberately restricted 110-request pilot budget, three of four list trees were complete and 289 items were retained; the larger list remained resumable. The export contained 912 objects and 986 relationships, and its reference integrity and item checkpoint hydration were verified. In addition, the Attendee Types v4 admin endpoint was verified in UAT and is used to enrich the applicable attendee types without querying their form fields. [Attendee Types v4 API](https://developer.concur.com/api-reference/common/attendees/v4.admin-attendee-types.html)
 
