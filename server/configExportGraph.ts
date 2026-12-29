@@ -5,11 +5,34 @@ export interface ConfigGraph { objects: Record<string, ConfigObject>; edges: Rec
 export const objectKey = (type: ConfigObjectType, ...ids: string[]): string => `${type}:${ids.map(encodeURIComponent).join(':')}`;
 export const rootKey = (groupId: string): string => objectKey('expenseGroup', groupId);
 
+/**
+ * Placeholder shown when an object has no human-readable name.
+ *
+ * A form field that is defined but not enabled on the form comes back with a
+ * null `fieldName` and a null `fieldSequence` — it has no label because it has
+ * no place on the form. Falling back to the object key there leaked an internal
+ * identifier into the UI (`formField:form%3AexpenseEntry%3A…`), so an unnamed
+ * form field carries this marker instead and the UI shows the readable field ID.
+ */
+export const UNNAMED_OBJECT = '<Unnamed>';
+
+/** Objects whose name is a label the user reads; their fallback must not be the key. */
+const NAMED_BY_LABEL: ReadonlySet<ConfigObjectType> = new Set<ConfigObjectType>(['formField']);
+
+function initialName(type: ConfigObjectType, key: string, name: string): string {
+  if (name) return name;
+  return NAMED_BY_LABEL.has(type) ? UNNAMED_OBJECT : key;
+}
+
 export function addObject(graph: ConfigGraph, type: ConfigObjectType, key: string, name: string, sourceIds: Record<string, string>, definition: ConfigRecord, source: string, status: ConfigStatus = 'resolved', evidence?: { reportId?: string; expenseId?: string }): ConfigObject {
   const data = record(sanitized(definition));
   const previous = graph.objects[key];
-  const next: ConfigObject = previous ?? { key, type, name: name || key, sourceIds: {}, definition: {}, observations: [], status };
-  if (name && (!previous || previous.name === previous.key || previous.name === Object.values(previous.sourceIds)[0])) next.name = name;
+  const next: ConfigObject = previous ?? { key, type, name: initialName(type, key, name), sourceIds: {}, definition: {}, observations: [], status };
+  // A later observation may supply the name this object was missing. The key and
+  // the unnamed marker both mean "no real name yet"; an id already recorded as
+  // the name (legacy objects) is replaced the same way.
+  const placeholder = previous?.name === previous?.key || previous?.name === Object.values(previous?.sourceIds ?? {})[0];
+  if (name && (!previous || previous.name === UNNAMED_OBJECT || placeholder)) next.name = name;
   Object.assign(next.sourceIds, sourceIds);
   const seen = next.observations.some(item => item.source === source && JSON.stringify(item.data) === JSON.stringify(data));
   if (!seen && previous && type === 'formField' && source.includes('v4') && previous.observations.some(item => item.source === source)) next.status = 'conflict';

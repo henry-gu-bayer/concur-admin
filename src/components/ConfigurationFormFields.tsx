@@ -1,5 +1,8 @@
 import type { ConfigObject, ConfigStatus } from '../configurationExportTypes';
 
+/** Mirror of the server's placeholder for an object without a readable name. */
+const UNNAMED_OBJECT = '<Unnamed>';
+
 const pretty = (value: unknown) => value == null ? '—' : String(value);
 
 export function formLabel(object: ConfigObject) {
@@ -17,6 +20,19 @@ function requiredLabel(value: unknown) {
   if (value === true || value === 'Y' || value === 'true') return 'Yes';
   if (value === false || value === 'N' || value === 'false') return 'No';
   return '—';
+}
+
+/**
+ * Label for one form field. A field that is defined but not enabled on the form
+ * has no `fieldName` and no `fieldSequence`; the server marks it `<Unnamed>`
+ * rather than its internal key, so show the readable field ID instead of that
+ * marker. The ID column already lists it, but a row needs a name to be scannable.
+ */
+export function fieldLabel(field: ConfigObject) {
+  const name = field.definition.fieldName ?? field.definition.label ?? field.definition.Label ?? field.name;
+  if (name && name !== UNNAMED_OBJECT) return String(name);
+  const id = field.sourceIds.fieldId ?? field.definition.fieldId ?? field.definition.Id ?? field.definition.id;
+  return id ? `${id} (not enabled)` : 'Unnamed field';
 }
 
 export function FormFieldsTable({ fields, selectedKey, onSelect, lists }: {
@@ -51,7 +67,7 @@ export function FormFieldsTable({ fields, selectedKey, onSelect, lists }: {
         const bindings = lists(field.key);
         return <tr key={field.key} className={selectedKey === field.key ? 'bg-primary/10' : 'hover:bg-muted/30'}>
           <td className="px-2 py-2 text-right tabular-nums">{pretty(sequence(field))}</td>
-          <td className="px-2 py-2"><button type="button" aria-pressed={selectedKey === field.key} className="text-left font-medium text-action hover:underline" onClick={() => onSelect(field.key)}>{pretty(data.fieldName ?? data.label ?? data.Label ?? field.name)}</button></td>
+          <td className="px-2 py-2"><button type="button" aria-pressed={selectedKey === field.key} className="text-left font-medium text-action hover:underline" onClick={() => onSelect(field.key)}>{fieldLabel(field)}</button></td>
           <td className="break-all px-2 py-2 font-mono">{pretty(fieldName)}</td>
           <td className="break-words px-2 py-2 text-muted-foreground">{pretty(control)}</td>
           <td className="break-words px-2 py-2 text-muted-foreground">{pretty(dataType)}</td>

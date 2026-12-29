@@ -119,6 +119,33 @@ describe('Configuration Export workspace', () => {
     await user.click(graph.getByRole('button', { name: 'Amount' }));
     expect(graph.getByRole('button', { name: 'Date' })).toBeVisible();
   });
+  it('shows a readable label for a field that is defined but not enabled on the form', async () => {
+    // These fields come back with no fieldName and no fieldSequence. The server
+    // marks them `<Unnamed>`; the table must not render that marker or the
+    // internal key, and must offer the readable field ID instead.
+    const user = userEvent.setup();
+    getExportRun.mockResolvedValue({ ...run,
+      objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
+        { ...object('entry', 'form', 'Hotel Entry'), definition: { formType: 'expenseEntry' } },
+        { key: 'formField:form%3AexpenseEntry%3Aabc:taxAuthorityId1', type: 'formField', name: '<Unnamed>',
+          sourceIds: { fieldId: 'taxAuthorityId1' }, definition: { controlType: 'Picklist' }, observations: [], status: 'resolved' }],
+      relationships: [...run.relationships,
+        { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
+        { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'resolved' },
+        { from: 'entry', to: 'formField:form%3AexpenseEntry%3Aabc:taxAuthorityId1', type: 'formField', source: 'v4', status: 'resolved' }],
+    });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = within(await screen.findByLabelText('Configuration relationships'));
+    await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
+
+    const fields = within(graph.getByRole('table', { name: 'Form fields' }));
+    expect(fields.getByRole('button', { name: 'taxAuthorityId1 (not enabled)' })).toBeVisible();
+    // Neither the marker nor the encoded internal key reaches the UI.
+    expect(fields.queryByText('<Unnamed>')).not.toBeInTheDocument();
+    expect(fields.queryByText(/form%3A/)).not.toBeInTheDocument();
+  });
   it('traces both paths to one list without including another policy’s assignment for the same type', () => {
     const data: ConfigExportView = { ...run,
       objects: [...run.objects, object('p2', 'policy', 'Other'), object('hotel', 'expenseType', 'Hotel'),

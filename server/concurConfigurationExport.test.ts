@@ -200,6 +200,36 @@ describe('configuration export discovery', () => {
     expect(field.observations).toHaveLength(2);
     expect(Object.values(run.edges).filter(edge => edge.type === 'fieldList')).toHaveLength(2);
   });
+  it('marks a defined but unnamed form field instead of exposing its internal key', async () => {
+    // An enabled field has a fieldName; a field that is defined but not enabled
+    // on the form returns null for both fieldName and fieldSequence. Falling back
+    // to the object key leaked `formField:form%3A…` into the UI.
+    const run = runner.createRun('us-uat', options);
+    const { UNNAMED_OBJECT, addObject, attachFields } = await import('./configExportGraph');
+    const form = addObject(run, 'form', 'form:expenseEntry:abc', 'Entry form', { v4: 'abc' }, { formType: 'expenseEntry' }, 'Report', 'partial');
+    attachFields(run, form, [
+      { fieldId: 'taxAuthorityId1', formFieldId: 'ff-1', fieldName: null, fieldSequence: null, controlType: 'Picklist' },
+      { fieldId: 'custom01', formFieldId: 'ff-2', fieldName: 'Cost Center', fieldSequence: 3, controlType: 'List' },
+    ], 'Form Fields v4');
+    const fields = Object.values(run.objects).filter(obj => obj.type === 'formField');
+    const unnamed = fields.find(field => field.sourceIds.fieldId === 'taxAuthorityId1')!;
+    expect(unnamed.name).toBe(UNNAMED_OBJECT);
+    expect(unnamed.name).not.toContain('formField:');
+    // The readable field ID stays available for the UI to show.
+    expect(unnamed.sourceIds.fieldId).toBe('taxAuthorityId1');
+    // A named sibling is unaffected.
+    expect(fields.find(field => field.sourceIds.fieldId === 'custom01')!.name).toBe('Cost Center');
+  });
+  it('replaces the unnamed marker once a later observation supplies a name', async () => {
+    const run = runner.createRun('us-uat', options);
+    const { UNNAMED_OBJECT, addObject, attachFields } = await import('./configExportGraph');
+    const form = addObject(run, 'form', 'form:expenseEntry:def', 'Entry form', { v4: 'def' }, { formType: 'expenseEntry' }, 'Report', 'partial');
+    attachFields(run, form, [{ fieldId: 'taxAuthorityId1', formFieldId: 'ff-9', fieldName: null }], 'Form Fields v4');
+    const field = Object.values(run.objects).find(obj => obj.type === 'formField')!;
+    expect(field.name).toBe(UNNAMED_OBJECT);
+    attachFields(run, form, [{ fieldId: 'taxAuthorityId1', formFieldId: 'ff-9', fieldName: 'Tax Authority' }], 'Form Fields v4');
+    expect(field.name).toBe('Tax Authority');
+  });
   it('normalizes only compact and hyphenated UUID spellings for list binding identity', async () => {
     const { canonicalUuid, sameId } = await import('./configExportSources');
     expect(canonicalUuid('AABBCCDD11223344556677889900AABB')).toBe('aabbccdd-1122-3344-5566-77889900aabb');

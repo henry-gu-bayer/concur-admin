@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ConfigExportView, ConfigObject } from '../configurationExportTypes';
-import { FormFieldsTable, formStatusLabel } from './ConfigurationFormFields';
+import { FormFieldsTable, fieldLabel, formStatusLabel } from './ConfigurationFormFields';
 import { relationshipsOf, type Assignment } from './configurationRelationshipsModel';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
@@ -19,7 +19,9 @@ function Name({ item }: { item: ConfigObject }) {
   const id = sourceId(item);
   const title = item.type === 'form' && id === item.name
     ? (item.definition.formType === 'reportHeader' ? 'Report Header Form' : 'Expense Entry Form')
-    : item.name.replace(/^Entry form metadata · /, '');
+    : item.type === 'formField'
+      ? fieldLabel(item)
+      : item.name.replace(/^Entry form metadata · /, '');
   return <span className="block break-words">
     <span className="block font-medium">{title}</span>
     {id && id !== title && <span className="block break-all font-mono text-[11px] font-normal text-muted-foreground">{id}</span>}
@@ -81,7 +83,7 @@ function ListUsage({ list, model, select }: { list: ConfigObject; model: Model; 
           <td className={cell}><button className={link} onClick={() => select(policy.key)}>{policy.name}</button></td>
           <td className={cell}>{expenseType ? <button className={link} aria-label={expenseType.name} onClick={() => select(expenseType.key)}>{expenseType.name}</button> : 'Report Header'}</td>
           <td className={cell}><button className={link} onClick={() => select(form!.key)}>{form!.name}</button></td>
-          <td className={cell}><button className={link} onClick={() => select(field.key)}>{field.name}</button><div className="font-mono text-muted-foreground">{field.sourceIds.fieldId}</div></td>
+          <td className={cell}><button className={link} onClick={() => select(field.key)}>{fieldLabel(field)}</button><div className="font-mono text-muted-foreground">{field.sourceIds.fieldId}</div></td>
         </tr>;
       })}</tbody>
     </table>
