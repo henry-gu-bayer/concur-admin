@@ -19,7 +19,7 @@ const LABELS: Record<string, string> = { groupPolicy: 'Policy', groupPaymentType
 const running = (run: ConfigExportSummary | null) => !!run && ['running', 'pausing', 'cancelling'].includes(run.state);
 const statusTone = (status: ConfigStatus) => status === 'resolved' ? 'success' : status === 'conflict' ? 'destructive' : 'warning';
 const pretty = (value: unknown) => value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
-const initialOptions: Omit<ConfigExportOptions, 'groupId'> = { lookbackDays: 90, maxReports: 100, maxRequests: 1500, candidateCountry: '', scanReports: true, listItems: true, refresh: false, reportIds: [] };
+const initialOptions: Omit<ConfigExportOptions, 'groupId'> = { lookbackDays: 90, maxReports: 100, maxRequests: 10000, candidateCountry: '', scanReports: true, listItems: true, refresh: false, reportIds: [] };
 const TABS = [{ id: 'relationships', label: 'Relationships' }, { id: 'inventory', label: 'Inventory' }, { id: 'coverage', label: 'Coverage' }, { id: 'activity', label: 'Activity' }];
 
 function ObjectStatus({ status }: { status: ConfigStatus }) { return <Badge tone={statusTone(status)}>{status}</Badge>; }

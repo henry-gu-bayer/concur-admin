@@ -285,6 +285,16 @@ describe('configuration export discovery', () => {
     expect(field.observations).toHaveLength(2);
     expect(Object.values(run.edges).filter(edge => edge.type === 'fieldList')).toHaveLength(2);
   });
+  it('defaults the API request budget high enough for the search ladder', () => {
+    // The ladder probes up to eight windows per uncovered expense type before
+    // falling back, so a low default would pause most runs part-way through.
+    const parsed = runner.optionsFrom({ groupId: 'legacy-group' });
+    expect(parsed.maxRequests).toBe(10_000);
+    // An explicit value still wins. A value outside the range falls back to the
+    // default rather than being clamped, which is the existing bounded() rule.
+    expect(runner.optionsFrom({ groupId: 'legacy-group', maxRequests: 42 }).maxRequests).toBe(42);
+    expect(runner.optionsFrom({ groupId: 'legacy-group', maxRequests: 5_000_000 }).maxRequests).toBe(10_000);
+  });
   it('marks a defined but unnamed form field instead of exposing its internal key', async () => {
     // An enabled field has a fieldName; a field that is defined but not enabled
     // on the form returns null for both fieldName and fieldSequence. Falling back
