@@ -50,11 +50,47 @@ export function fieldSequence(field: ConfigObject): number | null {
  * fields (`taxRateTypeName1`, `taxCode1`, …) carry no sequence because the form
  * never renders them. They stay in the export so nothing is lost, but listing
  * them among the visible fields would misrepresent the form's layout.
+ *
+ * Two fields can share a sequence, and one row per position is what the form
+ * shows:
+ *
+ * - A built-in field reached through both APIs. v1.1 and v4 name the same field
+ *   differently (`Description` vs `BusinessPurpose`, `PatKey` vs `PaymentType`),
+ *   so the pair is one field, not two. The v4 row wins because it carries the
+ *   control type, data type and list binding; the v1.1 label is merged in.
+ * - Two genuinely different v4 fields at one position (`VatTaxTotal` and
+ *   `taxTransactionAmount1` both sit at 17 in the AT forms). That is a defect in
+ *   the source data; the first by name is kept so the row count matches the
+ *   form.
  */
 export function laidOutFields(fields: ConfigObject[]): ConfigObject[] {
-  return fields
-    .filter(field => fieldSequence(field) !== null)
-    .sort((a, b) => (fieldSequence(a)! - fieldSequence(b)!) || a.name.localeCompare(b.name));
+  const placed = fields
+    .map(field => ({ field, sequence: fieldSequence(field) }))
+    .filter((entry): entry is { field: ConfigObject; sequence: number } => entry.sequence !== null);
+
+  const hasV4 = (field: ConfigObject) => field.observations.some(item => item.source.includes('v4'));
+  const bySequence = new Map<number, ConfigObject[]>();
+  for (const { field, sequence } of placed) {
+    const bucket = bySequence.get(sequence) ?? [];
+    bucket.push(field);
+    bySequence.set(sequence, bucket);
+  }
+
+  return [...bySequence.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, bucket]) => {
+      if (bucket.length === 1) return bucket[0];
+      // Prefer the v4 row; fall back to the first by name for v4/v4 collisions.
+      const chosen = bucket.find(hasV4) ?? [...bucket].sort((a, b) => a.name.localeCompare(b.name))[0];
+      // Carry the v1.1 label onto the surviving row when it has none of its own,
+      // so the merged field keeps the name the older API knew it by.
+      const legacyLabel = bucket
+        .filter(field => field !== chosen && !hasV4(field))
+        .map(field => field.definition.Label ?? field.definition.label)
+        .find(Boolean);
+      if (!legacyLabel || chosen.definition.Label) return chosen;
+      return { ...chosen, definition: { ...chosen.definition, Label: legacyLabel } };
+    });
 }
 
 /** A value that only the v4 definition provides; v1.1 has no equivalent. */
@@ -67,7 +103,10 @@ export function FormFieldsTable({ fields, selectedKey, onSelect, lists, onSelect
   onSelectList?: (list: ConfigObject) => void;
 }) {
   const rows = laidOutFields(fields);
-  const hidden = fields.length - rows.length;
+  const unplaced = fields.filter(field => fieldSequence(field) === null).length;
+  // Every field not shown is accounted for, whether it had no sequence or shared
+  // one with another field.
+  const merged = fields.length - rows.length - unplaced;
   if (!fields.length) return <p className="py-2 text-xs text-muted-foreground">No form fields retrieved</p>;
   return <div className="max-h-96 overflow-auto rounded-md border bg-card" tabIndex={0} aria-label="Form fields table scroll area">
     <table className="w-full min-w-[52rem] text-left text-xs" aria-label="Form fields">
@@ -116,8 +155,13 @@ export function FormFieldsTable({ fields, selectedKey, onSelect, lists, onSelect
         </tr>;
       })}</tbody>
     </table>
-    {hidden > 0 && <p className="border-t px-2 py-1.5 text-[11px] text-muted-foreground">
-      {hidden} field{hidden === 1 ? '' : 's'} without a sequence {hidden === 1 ? 'is' : 'are'} not shown here; {hidden === 1 ? 'it is' : 'they are'} kept in the export.
+    {unplaced > 0 && <p className="border-t px-2 py-1.5 text-[11px] text-muted-foreground">
+      {unplaced} field{unplaced === 1 ? '' : 's'} without a sequence {unplaced === 1 ? 'is' : 'are'} not shown here; {unplaced === 1 ? 'it is' : 'they are'} kept in the export.
+    </p>}
+    {merged > 0 && <p className="border-t px-2 py-1.5 text-[11px] text-muted-foreground">
+      {merged === 1
+        ? '1 field shares a sequence with another field and is shown on that row.'
+        : `${merged} fields share a sequence with another field and are shown on that row.`}
     </p>}
   </div>;
 }

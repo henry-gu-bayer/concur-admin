@@ -100,6 +100,71 @@ describe('Configuration Export workspace', () => {
     await user.click(graph.getByRole('button', { name: /Cost Centers/ }));
     expect(graph.getByRole('table', { name: 'List usage' })).toHaveTextContent('Cost Center');
   });
+  it('shows one row per sequence, merging the v1.1 twin into the v4 field', async () => {
+    // v1.1 and v4 name the same built-in field differently: Description /
+    // BusinessPurpose, PatKey / PaymentType. They share a sequence, and the form
+    // draws one row there, so the v4 row absorbs the v1.1 label.
+    const user = userEvent.setup();
+    getExportRun.mockResolvedValue({ ...run,
+      objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
+        { ...object('entry', 'form', 'Hotel Entry'), definition: { formType: 'expenseEntry' } },
+        { ...object('v4-bp', 'formField', 'Business Purpose'), sourceIds: { fieldId: 'BusinessPurpose' },
+          definition: { fieldSequence: 3, fieldName: 'Business Purpose', controlType: 'Edit' },
+          observations: [{ source: 'Form Fields v4', retrievedAt: '2026-12-29T00:00:00Z', data: {} }] },
+        { ...object('v11-bp', 'formField', 'BusinessPurpose'), sourceIds: { fieldId: 'Description' },
+          definition: { Sequence: '3', Label: 'BusinessPurpose' },
+          observations: [{ source: 'Expense Form Fields v1.1', retrievedAt: '2026-12-29T00:00:00Z', data: {} }],
+          status: 'legacy' }],
+      relationships: [...run.relationships,
+        { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
+        { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'resolved' },
+        { from: 'entry', to: 'v4-bp', type: 'formField', source: 'v4', status: 'resolved' },
+        { from: 'entry', to: 'v11-bp', type: 'formField', source: 'v1.1', status: 'resolved' }],
+    });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = within(await screen.findByLabelText('Configuration relationships'));
+    await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
+    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
+
+    // One row at sequence 3, carrying the v4 name and the v1.1 label.
+    const rows = fields.getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('Business Purpose');
+    expect(rows[0]).toHaveTextContent('BusinessPurpose');
+    expect(within(dialog).getByText(/1 field shares a sequence with another field/)).toBeVisible();
+  });
+
+  it('shows a field detail inside the dialog and can return to the layout', async () => {
+    const user = userEvent.setup();
+    getExportRun.mockResolvedValue({ ...run,
+      objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
+        { ...object('entry', 'form', 'Hotel Entry'), definition: { formType: 'expenseEntry' } },
+        { ...object('amount', 'formField', 'Amount'), definition: { fieldSequence: 2, fieldName: 'Amount', controlType: 'Edit', dataType: 'Decimal', maximumLength: 15, isRequired: true } }],
+      relationships: [...run.relationships,
+        { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
+        { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'resolved' },
+        { from: 'entry', to: 'amount', type: 'formField', source: 'v4', status: 'resolved' }],
+    });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = within(await screen.findByLabelText('Configuration relationships'));
+    await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
+    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    await user.click(within(dialog).getByRole('button', { name: 'Amount' }));
+
+    // Detail replaces nothing: the layout stays, the detail appears below it.
+    const detail = within(dialog).getByLabelText('Selected field detail');
+    expect(detail).toHaveTextContent('Decimal');
+    expect(detail).toHaveTextContent('15');
+    expect(within(dialog).getByRole('table', { name: 'Form fields' })).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Back to fields' }));
+    expect(within(dialog).queryByLabelText('Selected field detail')).not.toBeInTheDocument();
+  });
+
   it('orders the form layout by sequence in the dialog and leaves out fields that have none', async () => {
     const user = userEvent.setup();
     getExportRun.mockResolvedValue({ ...run,
