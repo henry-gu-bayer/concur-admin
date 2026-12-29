@@ -9,7 +9,7 @@ import { localRoutePolicy } from './httpSafety';
 import type { ConfigExportOptions } from '../src/configurationExportTypes';
 
 let directory: string;
-const options: ConfigExportOptions = { groupId: 'legacy-group', lookbackDays: 90, maxUsers: 10, maxReports: 10, maxRequests: 100, includeInactive: false, candidateCountry: '', candidateCompanyCode: '', scanReports: true, listItems: true, refresh: false, reportIds: [] };
+const options: ConfigExportOptions = { groupId: 'legacy-group', lookbackDays: 90, maxReports: 10, maxRequests: 100, candidateCountry: '', scanReports: true, listItems: true, refresh: false, reportIds: [] };
 const g = { ID: 'legacy-group', Name: 'Bayer Austria', AttendeeListFormID: 'excluded-attendee-form', Policies: [{ ID: 'legacy-policy', Name: 'Travel', ExpenseTypes: [{ Code: 'HOTEL', Name: 'Hotel' }, { Code: 'MEALS', Name: 'Meals' }] }], PaymentTypes: [{ ID: 'CASH', Name: 'Cash', IsDefault: true }], AttendeeTypes: [{ Code: 'GUEST', Name: 'Guest' }] };
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'configuration-export-'));
@@ -22,7 +22,9 @@ describe('configuration export discovery', () => {
   it('uses approved group reports by type, inspects the newest shared report once and skips covered pages', async () => {
     const run = runner.createRun('us-uat', { ...options, candidateCountry: 'AT' });
     const searches = run.pending.filter(task => task.kind === 'report-search');
-    expect(run.pending.some(task => task.kind === 'membership' || task.kind === 'reports')).toBe(false);
+    expect(run.pending.some(task => task.kind === 'report-search')).toBe(true);
+    // The per-user discovery path is gone: nothing queues a user scan.
+    expect(run.pending.some(task => task.kind === ('membership' as string) || task.kind === ('reports' as string))).toBe(false);
     expect(searches.map(task => new URLSearchParams(task.path!.split('?')[1]).get('expenseTypeCode'))).toEqual(['HOTEL', 'MEALS']);
     const params = new URLSearchParams(searches[0].path!.split('?')[1]);
     expect(Object.fromEntries(params)).toMatchObject({
@@ -155,11 +157,11 @@ describe('configuration export discovery', () => {
     const source = { json, xml };
     for (const task of run.pending.filter(task => task.kind === 'catalogue')) await runner.processTask(run, task, source);
     expect(xml.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([expect.stringContaining('RPTINFO'), expect.stringContaining('ENTRYINFO')]));
-    await runner.processTask(run, { key: 'member', kind: 'membership', userId: 'user-1', loginId: 'test@example.test' }, source);
-    expect(run.groupV4Id).toBe('v4-group');
+    // The inspect task now establishes the v4 group mapping itself, since the
+    // user-discovery path that used to do it is gone.
     await runner.processTask(run, { key: 'old', kind: 'inspect', userId: 'user-1', loginId: 'test@example.test', reportId: 'old', policyV3: 'legacy-policy' }, source);
-    expect(run.reportsAccepted).toBe(0);
-    await runner.processTask(run, { key: 'sample', kind: 'inspect', userId: 'user-1', loginId: 'test@example.test', reportId: 'sample', policyV3: 'legacy-policy' }, source);
+    expect(run.groupV4Id).toBe('v4-group');
+    expect(run.reportsAccepted).toBe(0);    await runner.processTask(run, { key: 'sample', kind: 'inspect', userId: 'user-1', loginId: 'test@example.test', reportId: 'sample', policyV3: 'legacy-policy' }, source);
     expect(run.reportsAccepted).toBe(1);
     const entries = run.pending.find(task => task.kind === 'entries')!;
     await runner.processTask(run, entries, source);

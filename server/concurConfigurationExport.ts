@@ -6,8 +6,6 @@ import type { ConfigExportOptions, ConfigExportSummary, ConfigExportView, Config
 import { entityDataDirectory } from './entityDataDirectory';
 import { readJsonSnapshot, writeJsonSnapshot } from './snapshotFiles';
 import { readExpenseGroupsFile, fetchAllExpenseGroups } from './concurExpenseGroups';
-import { readActiveUsersSnapshot } from './concurUsers';
-import { querySpendProfiles, type SpendFilterCondition } from './concurSpendProfiles';
 import { readListsV3File } from './concurListsV3';
 import { readFormsSnapshot } from './concurForms';
 import { readListsFile } from './concurLists';
@@ -15,7 +13,7 @@ import { ConcurCallError, parseUserLoginId, reportBatchPaths } from './reportBat
 import { addEdge, addExpenseType, addGap, addGroupCatalogue, addObject, assignment, attachFields, expenseTypeForPolicy, objectKey, observeForm, policyForReport, reconcileReportPolicy, rootKey, type ConfigGraph } from './configExportGraph';
 import { allowedFormTypes, canonicalUuid, createExportSource, enc, expenseBase, formsBase, groupBase, identity, listRecords, nextPage, record, records, same, sameId, str, xmlCollection, type ExportSource } from './configExportSources';
 
-type TaskKind = 'report-search' | 'report-page' | 'group-refresh' | 'attendee-types' | 'catalogue' | 'company' | 'membership' | 'user-types' | 'reports' | 'known-report' | 'inspect' | 'entries' | 'fields' | 'legacy-fields' | 'override-fields' | 'list' | 'list-items';
+type TaskKind = 'report-search' | 'report-page' | 'group-refresh' | 'attendee-types' | 'catalogue' | 'user-types' | 'known-report' | 'inspect' | 'entries' | 'fields' | 'legacy-fields' | 'override-fields' | 'list' | 'list-items';
 interface Task { key: string; kind: TaskKind; path?: string; userId?: string; loginId?: string; reportId?: string; expenseId?: string; formKey?: string; listId?: string; parentId?: string; level?: number; policyKey?: string; policyV3?: string; expenseTypeKey?: string; assignmentKey?: string; formType?: 'reportHeader' | 'expenseEntry' }
 interface ReportCandidate {
   reportId: string; userId: string; loginId: string; date: string; policyV3?: string;
@@ -23,8 +21,8 @@ interface ReportCandidate {
 }
 interface ConfigRun extends ConfigGraph {
   version: 1; id: string; entityId: string; groupId: string; groupName: string; state: ConfigJobState; startedAt: string; updatedAt: string;
-  options: ConfigExportOptions; revision: number; stage: string; requests: number; usersChecked: number; usersTotal: number;
-  usersMatched: number; reportsInspected: number; reportsAccepted: number;
+  options: ConfigExportOptions; revision: number; stage: string; requests: number;
+  reportsInspected: number; reportsAccepted: number;
   groupV4Id?: string; companyId?: string; companyQueried?: boolean;
   anchors?: Record<string, { reportId: string; expenseId: string }>;
   catalogue: Record<string, { id: string; name: string; kind: 'reportHeader' | 'expenseEntry' }>;
@@ -75,8 +73,8 @@ function event(run: ConfigRun, stage: string, message: string) {
   run.events.push({ time: new Date().toISOString(), stage, message });
   if (run.events.length > 250) run.events.shift();
 }
-const stages: Record<TaskKind, string> = { 'report-search': 'Find approved reports', 'report-page': 'Find approved reports', 'group-refresh': 'Group configuration', 'attendee-types': 'Attendee types', catalogue: 'Form catalogue', company: 'Group configuration', membership: 'Verify group users', 'user-types': 'Group configuration', reports: 'Find reports', 'known-report': 'Find reports', inspect: 'Inspect reports', entries: 'Inspect entries', fields: 'Form fields', 'legacy-fields': 'Form fields', 'override-fields': 'Form fields by expense type', list: 'Lists', 'list-items': 'List items' };
-const taskOrder: TaskKind[] = ['group-refresh', 'catalogue', 'company', 'membership', 'user-types', 'attendee-types', 'known-report', 'reports', 'entries', 'legacy-fields', 'fields', 'inspect', 'report-search', 'report-page', 'override-fields', 'list', 'list-items'];
+const stages: Record<TaskKind, string> = { 'report-search': 'Find approved reports', 'report-page': 'Find approved reports', 'group-refresh': 'Group configuration', 'attendee-types': 'Attendee types', catalogue: 'Form catalogue', 'user-types': 'Group configuration', 'known-report': 'Find reports', inspect: 'Inspect reports', entries: 'Inspect entries', fields: 'Form fields', 'legacy-fields': 'Form fields', 'override-fields': 'Form fields by expense type', list: 'Lists', 'list-items': 'List items' };
+const taskOrder: TaskKind[] = ['group-refresh', 'catalogue', 'user-types', 'attendee-types', 'known-report', 'entries', 'legacy-fields', 'fields', 'inspect', 'report-search', 'report-page', 'override-fields', 'list', 'list-items'];
 function queue(run: ConfigRun, task: Task) {
   if (run.scheduled[task.key]) return;
   run.scheduled[task.key] = true;
@@ -135,32 +133,12 @@ function needsInspection(run: ConfigRun, report: ReportCandidate) {
 }
 
 function scheduleReports(run: ConfigRun) {
-  if (run.options.reportSearch) {
-    if (run.reportsInspected >= run.options.maxReports || run.pending.some(task =>
-      ['report-search', 'known-report', 'inspect', 'entries', 'fields', 'legacy-fields'].includes(task.kind))) return;
-    const candidates = Object.values(run.reports).filter(report => needsInspection(run, report));
-    candidates.sort((a, b) => b.date.localeCompare(a.date) || a.reportId.localeCompare(b.reportId));
-    const report = candidates[0];
-    if (report) queue(run, { kind: 'inspect', key: 'inspect:' + report.reportId, ...report });
-    return;
-  }
-  // Older saved runs retain their original user-based scope.
-  const byUser = new Map<string, ReportCandidate[]>();
-  for (const report of Object.values(run.reports)) {
-    if (run.scheduled[`inspect:${report.reportId}`]) continue;
-    const group = byUser.get(report.userId) ?? [];
-    group.push(report); byUser.set(report.userId, group);
-  }
-  for (const group of byUser.values()) group.sort((a, b) => b.date.localeCompare(a.date) || a.reportId.localeCompare(b.reportId));
-  const ordered = [...byUser.values()];
-  let remaining = run.options.maxReports - run.reportsInspected - run.pending.filter(task => task.kind === 'inspect').length;
-  for (let rank = 0; remaining > 0 && ordered.some(group => group.length > rank); rank++) {
-    const round = ordered.flatMap(group => group[rank] ? [group[rank]] : []).sort((a, b) => b.date.localeCompare(a.date));
-    for (const report of round) {
-      if (remaining-- <= 0) break;
-      queue(run, { kind: 'inspect', key: `inspect:${report.reportId}`, ...report });
-    }
-  }
+  if (run.reportsInspected >= run.options.maxReports || run.pending.some(task =>
+    ['report-search', 'known-report', 'inspect', 'entries', 'fields', 'legacy-fields'].includes(task.kind))) return;
+  const candidates = Object.values(run.reports).filter(report => needsInspection(run, report));
+  candidates.sort((a, b) => b.date.localeCompare(a.date) || a.reportId.localeCompare(b.reportId));
+  const report = candidates[0];
+  if (report) queue(run, { kind: 'inspect', key: 'inspect:' + report.reportId, ...report });
 }
 function queueForm(run: ConfigRun, form: ConfigObject, reportId: string, expenseId?: string, policyKey?: string) {
   // Collect separate v4 observations by assignment context; repeated samples in the same
@@ -219,7 +197,6 @@ async function loadOwnerGroup(run: ConfigRun, userId: string, loginId: string, s
   }
   if (!group || !str(group.hierarchyNodeId)) return false;
   configureV4Group(run, group);
-  if (!run.companyQueried) queue(run, { kind: 'company', key: 'company', userId });
   for (const policy of records(group.policies)) {
     const id = str(policy.policyId); const node = policyForReport(run, id);
     if (node) queue(run, { kind: 'user-types', key: `user-types:${node.key}`, userId, policyKey: node.key, path: `${groupBase}/users/${enc(userId)}/policies/${enc(id)}/expensetypes` });
@@ -237,7 +214,7 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       run.objects = {}; run.edges = {}; run.assignments = {};
       for (const [key, gap] of Object.entries(run.gaps)) if (gap.stage === 'Group configuration') delete run.gaps[key];
       addGroupCatalogue(run, run.groupId, run.groupName, record(selected), 'v3');
-      if (run.options.scanReports && run.options.reportSearch) queueReportSearches(run);
+      if (run.options.scanReports) queueReportSearches(run);
       event(run, 'Group configuration', 'Group catalogue retrieved again');
       break;
     }
@@ -262,42 +239,6 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
         run.catalogue[`${kind}:${id}`] = { id, name: str(form.Name), kind };
       }
       event(run, stages[task.kind], `${kind === 'reportHeader' ? 'Report Header' : 'Expense Entry'} catalogue: ${forms.length} forms`);
-      break;
-    }
-    case 'company': {
-      const user = await source.json(`/profile/identity/v4.1/Users/${enc(task.userId!)}`);
-      const companyId = companyIdentifier(user); run.companyQueried = true;
-      if (!companyId) throw new Error('Company ID was not returned by Identity');
-      run.companyId = companyId;
-      let groups: unknown;
-      const path = `${groupBase}/companies/${enc(companyId)}/groupconfigs`;
-      try { groups = await source.json(path); } catch (error) {
-        if (!(error instanceof ConcurCallError) || error.status !== 404) throw error;
-        groups = await source.json(`${groupBase}/company/${enc(companyId)}/groupconfigs`);
-      }
-      const collection = Array.isArray(groups) ? records(groups) : str(record(groups).hierarchyNodeId) ? [record(groups)] : listRecords(groups, 'groups', 'groupConfigs', 'content');
-      const found = collection.find(group => groupMatch(run, group));
-      if (!found) throw new Error('Company catalogue did not establish a matching hierarchy node ID');
-      const suffix = `/${enc(str(found.hierarchyNodeId))}?applicableConfigs=attendeeTypes,paymentTypes,policies`;
-      let detail: unknown;
-      try { detail = await source.json(`${path}${suffix}`); } catch (error) {
-        if (!(error instanceof ConcurCallError) || error.status !== 404) throw error;
-        detail = await source.json(`${groupBase}/company/${enc(companyId)}/groupconfigs${suffix}`);
-      }
-      if (!groupMatch(run, record(detail))) throw new Error('Company group response has an unexpected ID');
-      configureV4Group(run, record(detail));
-      break;
-    }
-    case 'membership': {
-      const userId = task.userId!; const loginId = task.loginId!;
-      const matched = await loadOwnerGroup(run, userId, loginId, source);
-      run.usersChecked++;
-      if (!matched) break;
-      run.matchedUsers ??= {};
-      if (!run.matchedUsers[userId]) { run.usersMatched++; run.matchedUsers[userId] = loginId; }
-      const after = new Date(Date.parse(run.startedAt) - run.options.lookbackDays * 86_400_000).toISOString().slice(0, 10);
-      const before = new Date(run.startedAt).toISOString().slice(0, 23);
-      queue(run, { kind: 'reports', key: `reports:${userId}`, userId, loginId, path: `/api/v3.0/expense/reports?${new URLSearchParams({ user: loginId, limit: '100', createDateAfter: after, createDateBefore: before })}` });
       break;
     }
     case 'user-types': {
@@ -337,12 +278,6 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       event(run, stages[task.kind], (task.expenseTypeKey ? run.objects[task.expenseTypeKey].name : 'Report headers') + ': ' + items.length + ' approved reports returned');
       break;
     }
-    case 'reports': {
-      const data = await source.json(task.path!);
-      for (const report of listRecords(data, 'Items')) addReport(run, str(report.ID), task.userId!, task.loginId!, str(report.CreateDate), str(report.PolicyID));
-      queuePage(run, task, nextPage(data, task.path!));
-      break;
-    }
     case 'known-report': {
       const loginId = parseUserLoginId(await source.xml(`/api/expense/expensereport/v2.0/report/${enc(task.reportId!)}`));
       const data = await source.json(reportBatchPaths.identityByLogin(loginId));
@@ -350,7 +285,6 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       if (!user || !str(user.id)) throw new Error('Could not resolve report owner');
       const legacy = record(await source.json(reportBatchPaths.reportV3(task.reportId!, loginId)));
       addReport(run, task.reportId!, str(user.id), loginId, '9999', str(legacy.PolicyID));
-      if (!run.options.reportSearch && run.options.scanReports && !run.groupV4Id) queue(run, { kind: 'membership', key: `membership:${str(user.id)}`, userId: str(user.id), loginId });
       break;
     }
     case 'inspect': {
@@ -368,13 +302,13 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
         }
         task.userId = candidate.userId;
       }
-      if ((run.options.reportSearch || !run.options.scanReports) && !run.groupV4Id) {
+      if (!run.groupV4Id) {
         await loadOwnerGroup(run, task.userId!, task.loginId!, source);
       }
       const report = record(await source.json(reportBatchPaths.reportV4(task.userId!, task.reportId!)));
       run.reportsInspected++;
       if (!groupMatch(run, report)) { event(run, 'Inspect reports', 'Excluded report with a different or unknown hierarchy node'); break; }
-      if (run.options.reportSearch && !policyForReport(run, str(report.policyId))) {
+      if (!policyForReport(run, str(report.policyId))) {
         addGap(run, 'report-policy:' + task.reportId, 'Inspect reports', 'Report policy is outside the verified group catalogue');
         break;
       }
@@ -508,15 +442,15 @@ async function execute(run: ConfigRun) {
       run.requests++;
     });
     while (run.state === 'running') {
-      if (run.options.reportSearch || !run.pending.length) scheduleReports(run);
+      scheduleReports(run);
       const atLimit = run.reportsInspected >= run.options.maxReports;
       // Keep unvisited pages in the checkpoint so increasing the report limit can resume them.
       const deferred = (task: Task) => atLimit && (task.kind === 'report-page' || task.kind === 'report-search');
-      if (atLimit && run.options.reportSearch) {
+      if (atLimit) {
         run.pending = run.pending.filter(task => !deferred(task) || searchTargets(run, task.expenseTypeKey).length > 0);
       }
       const findingReports = run.pending.some(task => !deferred(task) &&
-        ['inspect', 'entries', 'reports', 'membership', 'known-report', 'report-search', 'report-page'].includes(task.kind));
+        ['inspect', 'entries', 'known-report', 'report-search', 'report-page'].includes(task.kind));
       if (!findingReports) queueOverrides(run);
       const ready = atLimit ? run.pending.filter(task => !deferred(task)) : run.pending;
       if (!ready.length) {
@@ -542,7 +476,7 @@ async function execute(run: ConfigRun) {
       }
       run.pending = run.pending.filter(item => item.key !== task.key);
       if (task.kind === 'list-items') listComplete(run, task.listId!);
-      if (!['membership', 'catalogue', 'inspect', 'report-search', 'report-page'].includes(task.kind)) event(run, stages[task.kind], `${stages[task.kind]} step processed`);
+      if (!['catalogue', 'inspect', 'report-search', 'report-page'].includes(task.kind)) event(run, stages[task.kind], `${stages[task.kind]} step processed`);
       save(run);
     }
     if (run.state === 'pausing') run.state = 'paused';
@@ -564,7 +498,7 @@ function summary(run: ConfigRun): ConfigExportSummary {
   const itemCount = run.itemPages ? run.itemCount ?? 0 : Object.values(run.objects).filter(obj => obj.type === 'listItem').length;
   const enrichedForms = new Set(Object.values(run.edges).filter(edge => edge.type === 'formField' && run.objects[edge.to]?.observations.some(o => o.source.includes('v4'))).map(edge => edge.from));
   const lists = objects.filter(item => item.type === 'list');
-  return { id: run.id, entityId: run.entityId, groupName: run.groupName, groupId: run.groupId, state: run.state, startedAt: run.startedAt, updatedAt: run.updatedAt, revision: run.revision, stage: run.stage, options: run.options, requests: run.requests, usersChecked: run.usersChecked, usersTotal: run.usersTotal, usersMatched: run.usersMatched, reportsListed: Object.keys(run.reports).length, reportsInspected: run.reportsInspected, reportsAccepted: run.reportsAccepted, pending: run.pending.length, assignmentsExpected: assignments.length, assignmentsObserved: assignments.filter(observed).length, assignmentsEnriched: assignments.filter(a => a.formKeys.some(key => enrichedForms.has(key))).length, listsKnown: lists.length, listsResolved: lists.filter(list => list.status === 'resolved').length, itemCount, gapCount: Object.keys(run.gaps).length + assignments.filter(a => !a.formKeys.length).length, objectCount: objects.length + itemCount };
+  return { id: run.id, entityId: run.entityId, groupName: run.groupName, groupId: run.groupId, state: run.state, startedAt: run.startedAt, updatedAt: run.updatedAt, revision: run.revision, stage: run.stage, options: run.options, requests: run.requests, reportsListed: Object.keys(run.reports).length, reportsInspected: run.reportsInspected, reportsAccepted: run.reportsAccepted, pending: run.pending.length, assignmentsExpected: assignments.length, assignmentsObserved: assignments.filter(observed).length, assignmentsEnriched: assignments.filter(a => a.formKeys.some(key => enrichedForms.has(key))).length, listsKnown: lists.length, listsResolved: lists.filter(list => list.status === 'resolved').length, itemCount, gapCount: Object.keys(run.gaps).length + assignments.filter(a => !a.formKeys.length).length, objectCount: objects.length + itemCount };
 }
 function view(run: ConfigRun): ConfigExportView {
   const objects = Object.values(run.objects).filter(obj => obj.type !== 'listItem');
@@ -587,55 +521,19 @@ function listRuns(entity: string): ConfigRun[] {
 }
 function bounded(value: unknown, fallback: number, min: number, max: number): number { const n = Number(value); return Number.isInteger(n) && n >= min && n <= max ? n : fallback; }
 function optionsFrom(body: ConfigRecord): ConfigExportOptions {
-  return { groupId: str(body.groupId), lookbackDays: bounded(body.lookbackDays, 90, 1, 3650), maxUsers: bounded(body.maxUsers, 200, 1, 100000), maxReports: bounded(body.maxReports, 100, 1, 5000), maxRequests: bounded(body.maxRequests, 1500, 1, 1000000), includeInactive: body.includeInactive === true, candidateCountry: str(body.countryCode ?? body.candidateCountry).trim().toUpperCase().slice(0, 2), candidateCompanyCode: str(body.candidateCompanyCode).trim().slice(0, 100), scanReports: body.scanReports !== false, listItems: body.listItems !== false, refresh: body.refresh === true, reportIds: Array.isArray(body.reportIds) ? [...new Set(body.reportIds.map(str).map(id => id.trim()).filter(Boolean))].slice(0, 500) : [] };
-}
-/** Only pre-existing user-based checkpoints use these filters when their user limit increases. */
-function seedLegacyUserTasks(run: ConfigRun) {
-  const o = run.options;
-  let candidates: { id: string; userName?: string }[] = [];
-  let total = 0;
-  if (o.candidateCountry || o.candidateCompanyCode) {
-    const items: SpendFilterCondition[] = [];
-    if (o.candidateCountry) items.push({ id: 'country', kind: 'condition', field: 'country', operator: 'eq', value: o.candidateCountry });
-    if (o.candidateCompanyCode) items.push({ id: 'company', kind: 'condition', field: 'companyCode', operator: 'eq', value: o.candidateCompanyCode });
-    if (!o.includeInactive) items.push({ id: 'active', kind: 'condition', field: 'active', operator: 'eq', value: 'true' });
-    for (let offset = 0; offset < o.maxUsers;) {
-      const result = querySpendProfiles(run.entityId, { source: 'complete', offset, limit: Math.min(500, o.maxUsers - offset), filters: { id: 'root', kind: 'group', logic: 'and', items }, sortBy: 'loginId', sortDir: 'asc', includeOrphans: false });
-      if (!result) break;
-      total = result.total; candidates.push(...result.rows.map(row => ({ id: row.id, userName: row.loginId })));
-      if (!result.hasMore || !result.rows.length) break;
-      offset += result.rows.length;
-    }
-    if (!total) addGap(run, 'users', 'Verify group users', 'No candidates matched the local Spend Profile filters. Check the snapshot or clear the candidate filters.');
-    else addGap(run, 'candidate-filter', 'Verify group users', `Discovery restricted to local Spend Profile candidates (${o.candidateCountry || 'all countries'}${o.candidateCompanyCode ? ', selected company code' : ''}).`);
-  } else {
-    const users = readActiveUsersSnapshot(run.entityId)?.profiles ?? [];
-    const available = users.filter(user => user.id && user.userName && (o.includeInactive || user.active !== false)).sort((a, b) => Number(b.active === true) - Number(a.active === true) || (a.userName ?? '').localeCompare(b.userName ?? ''));
-    total = available.length; candidates = available.slice(0, o.maxUsers);
-    if (!total) addGap(run, 'users', 'Verify group users', 'No local Identity snapshot. Retrieve users in Identity or supply known report IDs.');
-  }
-  run.usersTotal = candidates.length;
-  if (total > run.usersTotal) addGap(run, 'user-limit', 'Verify group users', `${run.usersTotal} of ${total} candidates selected by the user limit`);
-  else delete run.gaps['user-limit'];
-  for (const user of candidates) if (user.id && user.userName) queue(run, { kind: 'membership', key: `membership:${user.id}`, userId: user.id, loginId: user.userName });
+  return { groupId: str(body.groupId), lookbackDays: bounded(body.lookbackDays, 90, 1, 3650), maxReports: bounded(body.maxReports, 100, 1, 5000), maxRequests: bounded(body.maxRequests, 1500, 1, 1000000), candidateCountry: str(body.countryCode ?? body.candidateCountry).trim().toUpperCase().slice(0, 2), scanReports: body.scanReports !== false, listItems: body.listItems !== false, refresh: body.refresh === true, reportIds: Array.isArray(body.reportIds) ? [...new Set(body.reportIds.map(str).map(id => id.trim()).filter(Boolean))].slice(0, 500) : [] };
 }
 function createRun(entity: string, options: ConfigExportOptions): ConfigRun {
   const snapshot = readExpenseGroupsFile(entity); const selected = snapshot?.groups.find(group => group.ID === options.groupId);
   if (!selected) throw new Error('Select a group from the retrieved group catalogue');
   const now = new Date().toISOString();
-  const run: ConfigRun = { version: 1, id: randomUUID(), entityId: entity, groupId: options.groupId, groupName: selected.Name ?? options.groupId, state: 'running', startedAt: now, updatedAt: now, revision: 0, options, stage: 'Group configuration', requests: 0, usersChecked: 0, usersTotal: 0, usersMatched: 0, reportsInspected: 0, reportsAccepted: 0, objects: {}, edges: {}, assignments: {}, gaps: {}, catalogue: {}, anchors: {}, reports: {}, matchedUsers: {}, scheduled: {}, pending: [], failed: [], events: [], itemPages: [], itemCount: 0 };
+  const run: ConfigRun = { version: 1, id: randomUUID(), entityId: entity, groupId: options.groupId, groupName: selected.Name ?? options.groupId, state: 'running', startedAt: now, updatedAt: now, revision: 0, options, stage: 'Group configuration', requests: 0, reportsInspected: 0, reportsAccepted: 0, objects: {}, edges: {}, assignments: {}, gaps: {}, catalogue: {}, anchors: {}, reports: {}, matchedUsers: {}, scheduled: {}, pending: [], failed: [], events: [], itemPages: [], itemCount: 0 };
   addGroupCatalogue(run, options.groupId, run.groupName, record(selected), 'v3');
   event(run, 'Group configuration', `Group catalogue loaded (retrieved ${snapshot?.retrievedAt ?? 'unknown'})`);
   if (options.refresh) queue(run, { kind: 'group-refresh', key: 'group-refresh' });
   queue(run, { kind: 'attendee-types', key: 'attendee-types' });
   for (const kind of ['reportHeader', 'expenseEntry'] as const) queue(run, { kind: 'catalogue', key: `catalogue:${kind}`, formType: kind });
-  if (options.scanReports) {
-    run.options = { ...options, reportSearch: 'approvedByExpenseType', candidateCompanyCode: '', includeInactive: false };
-    if (!options.refresh) queueReportSearches(run);
-  } else {
-    const first = !options.reportIds.length && readActiveUsersSnapshot(entity)?.profiles.find(user => user.id);
-    if (first) queue(run, { kind: 'company', key: 'company', userId: first.id });
-  }
+  if (options.scanReports && !options.refresh) queueReportSearches(run);
   for (const reportId of options.reportIds) queue(run, { kind: 'known-report', key: `known:${reportId}`, reportId });
   return run;
 }
@@ -674,9 +572,8 @@ function exportPackage(run: ConfigRun, includeItems: boolean, includeEvidence: b
     collection: { runId: run.id, revision: run.revision, retrievedAt: run.updatedAt, scope: {
       formTypes: ['reportHeader', 'expenseEntry'], excludedFormTypes: ['allocation', 'attendee', 'other'],
       lookbackDays: run.options.lookbackDays, maxReports: run.options.maxReports,
-      ...(run.options.reportSearch ? { reportSearch: run.options.reportSearch, approvalStatusCode: 'A_APPR', countryCode: run.options.candidateCountry,
-        modifiedDateAfter: new Date(Date.parse(run.startedAt) - run.options.lookbackDays * 86_400_000).toISOString().slice(0, 23), modifiedDateBefore: run.startedAt.slice(0, 23) }
-        : { candidateCountry: run.options.candidateCountry, candidateCompanyCode: run.options.candidateCompanyCode, includeInactive: run.options.includeInactive, maxUsers: run.options.maxUsers }),
+      approvalStatusCode: 'A_APPR', countryCode: run.options.candidateCountry,
+      modifiedDateAfter: new Date(Date.parse(run.startedAt) - run.options.lookbackDays * 86_400_000).toISOString().slice(0, 23), modifiedDateBefore: run.startedAt.slice(0, 23),
       listItems: includeItems ? 'all' : 'definitions',
     } },
     objects, relationships, evidence: [...evidence.values()].sort((a, b) => a.key.localeCompare(b.key)),
@@ -732,16 +629,9 @@ export async function handleConfigurationExport(req: IncomingMessage, res: Serve
     run.options.maxReports = Math.max(run.options.maxReports, bounded(updates.maxReports, run.options.maxReports, 1, 5000));
     const previousLookback = run.options.lookbackDays;
     run.options.lookbackDays = Math.max(previousLookback, bounded(updates.lookbackDays, previousLookback, 1, 3650));
-    if (run.options.scanReports && run.options.reportSearch && run.options.lookbackDays > previousLookback) {
+    if (run.options.scanReports && run.options.lookbackDays > previousLookback) {
       queueReportSearches(run, previousLookback);
-    } else if (run.options.scanReports && run.options.lookbackDays > previousLookback) {
-      const after = new Date(Date.parse(run.startedAt) - run.options.lookbackDays * 86_400_000).toISOString().slice(0, 10);
-      const before = new Date(Date.parse(run.startedAt) - previousLookback * 86_400_000).toISOString().slice(0, 23);
-      for (const [userId, loginId] of Object.entries(run.matchedUsers ?? {})) queue(run, { kind: 'reports', key: `reports:${userId}:${run.options.lookbackDays}`, userId, loginId, path: `/api/v3.0/expense/reports?${new URLSearchParams({ user: loginId, limit: '100', createDateAfter: after, createDateBefore: before })}` });
     }
-    const previousMaxUsers = run.options.maxUsers;
-    run.options.maxUsers = Math.max(previousMaxUsers, bounded(updates.maxUsers, previousMaxUsers, 1, 100000));
-    if (!run.options.reportSearch && run.options.scanReports && run.options.maxUsers > previousMaxUsers) seedLegacyUserTasks(run);
     if (updates.listItems === true && !run.options.listItems) {
       run.options.listItems = true;
       for (const list of Object.values(run.objects).filter(obj => obj.type === 'list' && obj.sourceIds.v4)) {

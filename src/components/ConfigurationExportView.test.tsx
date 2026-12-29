@@ -10,8 +10,8 @@ vi.mock('../api/configurationExportApi', () => ({ getExportGroups, getExportRuns
 const object = (key: string, type: ConfigObjectType, name: string): ConfigObject => ({ key, type, name, sourceIds: { v4: key }, definition: {}, observations: [], status: 'resolved' });
 const run: ConfigExportView = {
   id: 'run', entityId: 'us-uat', groupId: 'g', groupName: 'Bayer Austria', state: 'finished', startedAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:01:00Z', revision: 3,
-  options: { groupId: 'g', lookbackDays: 90, maxUsers: 200, maxReports: 100, maxRequests: 1500, includeInactive: false, candidateCountry: 'AT', candidateCompanyCode: '', scanReports: true, listItems: true, refresh: false, reportIds: [] },
-  stage: 'Validation', requests: 8, usersChecked: 1, usersTotal: 1, usersMatched: 1, reportsListed: 1, reportsInspected: 1, reportsAccepted: 1, pending: 0,
+  options: { groupId: 'g', lookbackDays: 90, maxReports: 100, maxRequests: 1500, candidateCountry: 'AT', scanReports: true, listItems: true, refresh: false, reportIds: [] },
+  stage: 'Validation', requests: 8, reportsListed: 1, reportsInspected: 1, reportsAccepted: 1, pending: 0,
   assignmentsExpected: 2, assignmentsObserved: 1, assignmentsEnriched: 2, listsKnown: 1, listsResolved: 1, itemCount: 0, gapCount: 1, objectCount: 5,
   objects: [object('group', 'expenseGroup', 'Bayer Austria'), object('policy', 'policy', 'Austria Policy'), object('form', 'form', 'Entry Form'), object('field', 'formField', 'Cost Center'), object('list', 'list', 'Cost Centers')],
   relationships: [{ from: 'group', to: 'policy', type: 'groupPolicy', source: 'v3', status: 'resolved' }, { from: 'policy', to: 'form', type: 'policyReportForm', source: 'v4', status: 'partial' }, { from: 'form', to: 'field', type: 'formField', source: 'v4', status: 'resolved' }, { from: 'field', to: 'list', type: 'fieldList', source: 'v4', status: 'resolved' }],

@@ -171,7 +171,7 @@ Omit `countryCode` for all countries. Use the group filters alone for missing he
 
 ### 4.3 Progressive report discovery
 
-Deduplicate by report ID across searches. Prioritize the most recently modified reports among the returned candidates. Retain the original filters when advancing a page. Skip a pending page as soon as its assignments have evidence. An extended lookback searches the additional period for uncovered assignments. Previously saved user-based runs keep their original scope on resume.
+Deduplicate by report ID across searches. Prioritize the most recently modified reports among the returned candidates. Retain the original filters when advancing a page. Skip a pending page as soon as its assignments have evidence. An extended lookback searches the additional period for uncovered assignments.
 
 Resolve the selected report owner's UUID from `OwnerLoginID` and reuse it for other reports by the same owner. Load the v4 group configuration once to establish the hierarchy and policy IDs. Verify the report with `/expensereports/v4/users/{userId}/context/TRAVELER/reports/{reportId}` before reading entries. Explicit report IDs are checked separately from the automated search.
 
@@ -365,7 +365,9 @@ The most consequential implementation dependency is the API pilot. It will estab
 
 ## 11. First implementation and UAT API pilot
 
-The implemented workspace follows the confirmed Header/Entry-only scope. New runs use the approved report search in section 4.2. The original UAT pilot below used local user candidates. Large lists have a dedicated page checkpoint store. Resume can extend the API and report budgets and lookback window and can add item retrieval to a metadata-only run.
+The implemented workspace follows the confirmed Header/Entry-only scope. New runs use the approved report search in section 4.2. Large lists have a dedicated page checkpoint store. Resume can extend the API and report budgets and lookback window and can add item retrieval to a metadata-only run.
+
+The per-user discovery path (local Identity/Spend Profile candidates, group membership checks and per-user report listing) has been removed: every run now discovers reports through the approved-report search. Runs created before that change are no longer readable, so the `maxUsers`, `includeInactive` and `candidateCompanyCode` options and the user counters were dropped rather than kept as dead state.
 
 A small read-only US UAT pilot for Bayer Austria (10 verified users, a three-year date window, two accepted reports) produced 40 expected assignment rows. Two assignments were observed from report/entry IDs. All 40 returned v4 field metadata after the expense-type override was used for the remaining rows. Four distinct referenced list definitions were resolved. This is metadata coverage within the selected source scope, not proof of the form ID or its current assignment for the 38 override-only rows. The override returned field definitions and did not expose a form ID; the UI and JSON preserve that distinction. The metadata run was resumed with list items enabled. At the deliberately restricted 110-request pilot budget, three of four list trees were complete and 289 items were retained; the larger list remained resumable. The export contained 912 objects and 986 relationships, and its reference integrity and item checkpoint hydration were verified. In addition, the Attendee Types v4 admin endpoint was verified in UAT and is used to enrich the applicable attendee types without querying their form fields. [Attendee Types v4 API](https://developer.concur.com/api-reference/common/attendees/v4.admin-attendee-types.html)
 
