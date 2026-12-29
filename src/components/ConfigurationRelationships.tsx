@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ConfigExportView, ConfigObject } from '../configurationExportTypes';
-import { FormFieldsTable, fieldLabel, formStatusLabel } from './ConfigurationFormFields';
+import { fieldLabel, formLabel, formStatusLabel, laidOutFields } from './ConfigurationFormFields';
+import { FormFieldsModal } from './FormFieldsModal';
 import { relationshipsOf, type Assignment } from './configurationRelationshipsModel';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
@@ -36,9 +37,9 @@ function Disclosure({ item, open, toggle }: { item: ConfigObject; open: boolean;
 }
 
 type Model = ReturnType<typeof relationshipsOf>;
-function AssignmentTable({ rows, header, model, selected, expanded, toggle, select }: {
+function AssignmentTable({ rows, header, model, selected, select, openForm }: {
   rows: Assignment[]; header: boolean; model: Model; selected: string;
-  expanded: Set<string>; toggle: (row: Assignment) => void; select: (key: string) => void;
+  select: (key: string) => void; openForm: (form: ConfigObject) => void;
 }) {
   const label = header ? 'Report Header Forms' : 'Expense Types and Entry Forms';
   return <section className="space-y-2">
@@ -51,20 +52,17 @@ function AssignmentTable({ rows, header, model, selected, expanded, toggle, sele
         </tr></thead>
         <tbody className="divide-y">{rows.map(row => {
           const { expenseType, form, edge } = row;
-          const fields = form ? model.fields(form.key) : [];
-          const open = expanded.has(rowId(row));
+          const fields = form ? laidOutFields(model.fields(form.key)) : [];
           const category = expenseType?.definition.isCategory === true;
-          return <Fragment key={rowId(row)}>
-            <tr className={category ? 'bg-muted/50' : rowClass(selected === form?.key || selected === expenseType?.key)}>
-              {expenseType && <td className={cell}><button className={link} aria-label={expenseType.name} onClick={() => select(expenseType.key)}><Name item={expenseType}/></button></td>}
-              <td className={cell}>{form ? <Disclosure item={form} open={open} toggle={() => toggle(row)}/> : <span className="text-muted-foreground">{category ? 'Category' : 'Not retrieved'}</span>}</td>
-              <td className={cell + ' text-right tabular-nums'}>{form ? fields.length : category ? '' : '—'}</td>
-              <td className={cell + ' text-muted-foreground'}>{form ? formStatusLabel(form, edge?.status) ?? form.status : category ? '' : 'Unresolved'}</td>
-            </tr>
-            {form && open && <tr><td colSpan={header ? 3 : 4} className="bg-muted/30 p-3">
-              <FormFieldsTable fields={fields} selectedKey={selected} onSelect={select} lists={model.lists}/>
-            </td></tr>}
-          </Fragment>;
+          return <tr key={rowId(row)} className={category ? 'bg-muted/50' : rowClass(selected === form?.key || selected === expenseType?.key)}>
+            {expenseType && <td className={cell}><button className={link} aria-label={expenseType.name} onClick={() => select(expenseType.key)}><Name item={expenseType}/></button></td>}
+            {/* The form name opens its layout; fields are no longer expanded inline. */}
+            <td className={cell}>{form
+              ? <button className={link} onClick={() => openForm(form)} aria-label={`${formLabel(form)} ${form.name}`}><Name item={form}/></button>
+              : <span className="text-muted-foreground">{category ? 'Category' : 'Not retrieved'}</span>}</td>
+            <td className={cell + ' text-right tabular-nums'}>{form ? fields.length : category ? '' : '—'}</td>
+            <td className={cell + ' text-muted-foreground'}>{form ? formStatusLabel(form, edge?.status) ?? form.status : category ? '' : 'Unresolved'}</td>
+          </tr>;
         })}</tbody>
       </table>
       {!rows.length && <p className="px-3 py-2 text-xs text-muted-foreground">No records retrieved</p>}
@@ -96,6 +94,8 @@ export function ConfigurationRelationships({ run, selectedKey, onSelect }: { run
   const [tab, setTab] = useState('policies');
   const [open, setOpen] = useState(() => new Set(model.policies.length === 1 ? [model.policies[0].key] : []));
   const [query, setQuery] = useState('');
+  /** The form whose field layout is open in the dialog. */
+  const [openForm, setOpenForm] = useState<ConfigObject | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const localSelection = useRef<string>();
   const selected = model.objects.get(selectedKey);
@@ -210,13 +210,19 @@ export function ConfigurationRelationships({ run, selectedKey, onSelect }: { run
             {expandable && expanded && <tr><td colSpan={tab === 'policies' ? 5 : 3} className="border-l-2 border-primary/40 bg-muted/25 p-3">
               {tab === 'lists' ? <ListUsage list={item} model={model} select={select}/> :
                 <div className="space-y-4">{[true, false].map(header => <AssignmentTable key={String(header)} header={header}
-                  rows={rows.filter(row => header === !row.expenseType)} model={model} selected={selectedKey} expanded={open}
-                  toggle={row => toggle(rowId(row), row.form!.key)} select={select}/>)}</div>}
+                  rows={rows.filter(row => header === !row.expenseType)} model={model} selected={selectedKey}
+                  select={select} openForm={setOpenForm}/>)}</div>}
             </td></tr>}
           </Fragment>;
         })}</tbody>
       </table>
       {!items.length && <p className="p-4 text-sm text-muted-foreground">No records retrieved</p>}
     </div>
+    <FormFieldsModal
+      form={openForm}
+      fields={openForm ? model.fields(openForm.key) : []}
+      lists={model.lists}
+      onClose={() => setOpenForm(null)}
+    />
   </section>;
 }

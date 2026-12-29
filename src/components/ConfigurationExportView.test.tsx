@@ -13,7 +13,7 @@ const run: ConfigExportView = {
   options: { groupId: 'g', lookbackDays: 90, maxReports: 100, maxRequests: 10000, candidateCountry: 'AT', scanReports: true, listItems: true, refresh: false, reportIds: [] },
   stage: 'Validation', requests: 8, reportsListed: 1, reportsInspected: 1, reportsAccepted: 1, pending: 0,
   assignmentsExpected: 2, assignmentsObserved: 1, assignmentsEnriched: 2, listsKnown: 1, listsResolved: 1, itemCount: 0, gapCount: 1, objectCount: 5,
-  objects: [object('group', 'expenseGroup', 'Bayer Austria'), object('policy', 'policy', 'Austria Policy'), object('form', 'form', 'Entry Form'), object('field', 'formField', 'Cost Center'), object('list', 'list', 'Cost Centers')],
+  objects: [object('group', 'expenseGroup', 'Bayer Austria'), object('policy', 'policy', 'Austria Policy'), object('form', 'form', 'Entry Form'), { ...object('field', 'formField', 'Cost Center'), definition: { fieldSequence: 1, fieldName: 'Cost Center' } }, object('list', 'list', 'Cost Centers')],
   relationships: [{ from: 'group', to: 'policy', type: 'groupPolicy', source: 'v3', status: 'resolved' }, { from: 'policy', to: 'form', type: 'policyReportForm', source: 'v4', status: 'partial' }, { from: 'form', to: 'field', type: 'formField', source: 'v4', status: 'resolved' }, { from: 'field', to: 'list', type: 'fieldList', source: 'v4', status: 'resolved' }],
   assignments: [{ key: 'assignment', policyKey: 'policy', formKeys: ['form'], status: 'partial', reason: 'Form ID requires verification', metadataOnly: true }],
   gaps: [{ key: 'missing', objectKey: 'form', stage: 'Form fields', reason: 'Form name unverified', retryable: false }], events: [{ time: '2026-12-24T00:01:00Z', stage: 'Validation', message: 'Collection finished' }],
@@ -87,51 +87,68 @@ describe('Configuration Export workspace', () => {
     const entries = within(graph.getByRole('table', { name: 'Expense Types and Entry Forms' }));
     const hotel = within(entries.getByRole('row', { name: /Hotel Entry/ }));
     expect(hotel.getByRole('button', { name: 'Hotel' })).toBeVisible();
+    // Clicking the form name opens its field layout in a dialog; the table row
+    // itself no longer expands.
     await user.click(hotel.getByRole('button', { name: /Hotel Entry/ }));
-    expect(hotel.getByRole('button', { name: /Hotel Entry/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(entries.getByRole('button', { name: /Mileage Entry/ })).toHaveAttribute('aria-expanded', 'false');
+    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    expect(within(dialog).getByText('Hotel Entry')).toBeVisible();
+    // The dialog has two close affordances (the header X and the footer button);
+    // the footer one is the labelled action.
+    await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).pop()!);
+    expect(screen.queryByRole('dialog', { name: /Expense Entry Form/ })).not.toBeInTheDocument();
     await user.click(graph.getByRole('tab', { name: /Lists/ }));
     await user.click(graph.getByRole('button', { name: /Cost Centers/ }));
     expect(graph.getByRole('table', { name: 'List usage' })).toHaveTextContent('Cost Center');
   });
-  it('shows all entry fields in sequence, including fields without lists, and keeps them visible when inspecting a field', async () => {
+  it('orders the form layout by sequence in the dialog and leaves out fields that have none', async () => {
     const user = userEvent.setup();
     getExportRun.mockResolvedValue({ ...run,
       objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
         { ...object('entry', 'form', 'Hotel Entry'), definition: { formType: 'expenseEntry' } },
-        { ...object('amount', 'formField', 'Amount'), definition: { fieldSequence: 2, isRequired: false, dataType: 'Decimal', controlType: 'Edit' } },
-        { ...object('date', 'formField', 'Date'), definition: { Sequence: '1', Required: 'Y' } }],
+        { ...object('amount', 'formField', 'Amount'), definition: { fieldSequence: 2, isRequired: false, dataType: 'Decimal', controlType: 'Edit', fieldName: 'Amount' } },
+        { ...object('date', 'formField', 'Date'), definition: { Sequence: '1', Required: 'Y', Label: 'TransactionDate' } },
+        // A tax-reclaim field: no sequence, so it is not part of the layout.
+        { ...object('tax', 'formField', 'Tax Rate'), definition: { fieldName: 'Tax Rate', controlType: 'Edit' } }],
       relationships: [...run.relationships,
         { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
         { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'resolved' },
         { from: 'entry', to: 'amount', type: 'formField', source: 'v4', status: 'resolved' },
-        { from: 'entry', to: 'date', type: 'formField', source: 'v1.1', status: 'resolved' }],
+        { from: 'entry', to: 'date', type: 'formField', source: 'v1.1', status: 'resolved' },
+        { from: 'entry', to: 'tax', type: 'formField', source: 'v4', status: 'resolved' }],
     });
     render(<ConfigurationExportView entityId="us-uat" />);
     await screen.findByRole('option', { name: 'Bayer Austria' });
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
-    expect(graph.getAllByRole('button', { name: /^(Date|Amount)$/ }).map(node => node.textContent)).toEqual(['Date', 'Amount']);
-    const fields = within(graph.getByRole('table', { name: 'Form fields' }));
-    expect(fields.getByRole('row', { name: /Amount/ })).toHaveTextContent('EditDecimalNo');
-    expect(fields.getByRole('row', { name: /Date/ })).toHaveTextContent('Yes');
-    await user.click(graph.getByRole('button', { name: 'Amount' }));
-    expect(graph.getByRole('button', { name: 'Date' })).toBeVisible();
+    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
+
+    // Date has only a v1.1 sequence and Amount only a v4 one; they interleave.
+    const names = fields.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1].textContent);
+    expect(names).toEqual(['TransactionDate', 'Amount']);
+    // The v4 columns come from the v4 definition only.
+    expect(fields.getByRole('row', { name: /Amount/ })).toHaveTextContent('Edit');
+    expect(fields.getByRole('row', { name: /Amount/ })).toHaveTextContent('Decimal');
+    // A field with no sequence is absent from the layout but accounted for.
+    expect(fields.queryByRole('row', { name: /Tax Rate/ })).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/1 field without a sequence is not shown here/)).toBeVisible();
   });
-  it('shows a readable label for a field that is defined but not enabled on the form', async () => {
-    // These fields come back with no fieldName and no fieldSequence. The server
-    // marks them `<Unnamed>`; the table must not render that marker or the
-    // internal key, and must offer the readable field ID instead.
+  it('hides a defined but unplaced field from the layout while keeping it out of the way', async () => {
+    // taxAuthorityId1 comes back with no fieldName and no fieldSequence: it is
+    // defined but not placed on the form. It stays in the export, so the layout
+    // omits it and says how many were left out.
     const user = userEvent.setup();
     getExportRun.mockResolvedValue({ ...run,
       objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
         { ...object('entry', 'form', 'Hotel Entry'), definition: { formType: 'expenseEntry' } },
+        { ...object('name', 'formField', 'Expense Type'), definition: { fieldSequence: 1, fieldName: 'Expense Type', Label: 'ExpenseType' } },
         { key: 'formField:form%3AexpenseEntry%3Aabc:taxAuthorityId1', type: 'formField', name: '<Unnamed>',
           sourceIds: { fieldId: 'taxAuthorityId1' }, definition: { controlType: 'Picklist' }, observations: [], status: 'resolved' }],
       relationships: [...run.relationships,
         { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
         { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'resolved' },
+        { from: 'entry', to: 'name', type: 'formField', source: 'v4', status: 'resolved' },
         { from: 'entry', to: 'formField:form%3AexpenseEntry%3Aabc:taxAuthorityId1', type: 'formField', source: 'v4', status: 'resolved' }],
     });
     render(<ConfigurationExportView entityId="us-uat" />);
@@ -139,12 +156,14 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
+    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
 
-    const fields = within(graph.getByRole('table', { name: 'Form fields' }));
-    expect(fields.getByRole('button', { name: 'taxAuthorityId1 (not enabled)' })).toBeVisible();
+    expect(fields.queryByRole('row', { name: /taxAuthorityId1/ })).not.toBeInTheDocument();
     // Neither the marker nor the encoded internal key reaches the UI.
     expect(fields.queryByText('<Unnamed>')).not.toBeInTheDocument();
     expect(fields.queryByText(/form%3A/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/1 field without a sequence is not shown here/)).toBeVisible();
   });
   it('traces both paths to one list without including another policy’s assignment for the same type', () => {
     const data: ConfigExportView = { ...run,
@@ -173,14 +192,15 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = await screen.findByLabelText('Configuration relationships');
     expect(within(graph).getByRole('button', { name: /Austria Policy/ })).toHaveAttribute('aria-expanded', 'true');
+    // The form name opens its layout in a dialog, where the list a field binds
+    // is reachable and swaps the dialog body instead of stacking another one.
     await user.click(within(graph).getByRole('button', { name: /Entry Form/ }));
-    const headerFields = within(graph).getByRole('table', { name: 'Form fields' });
-    expect(within(headerFields).getByRole('button', { name: 'Cost Centers' })).toBeVisible();
-    await user.click(within(graph).getByRole('button', { name: /^Cost Center$/ }));
-    const inspector = screen.getByRole('complementary', { name: 'Configuration object details' });
-    expect(within(inspector).getByRole('heading', { name: 'Cost Center' })).toBeInTheDocument();
-    await user.click(within(inspector).getByRole('button', { name: /Cost Centers/ }));
-    await waitFor(() => expect(within(inspector).getByRole('heading', { name: 'Cost Centers' })).toBeInTheDocument());
+    const formDialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    await user.click(within(formDialog).getByRole('button', { name: 'Cost Centers' }));
+    expect(screen.getByRole('dialog', { name: 'List · Cost Centers' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Back to form' }));
+    expect(screen.getByRole('dialog', { name: /Expense Entry Form/ })).toBeVisible();
+    await user.click(screen.getAllByRole('button', { name: 'Close' }).pop()!);
     await user.click(screen.getByRole('tab', { name: 'Coverage' }));
     expect(screen.getByText(/2 have v4 metadata/)).toBeVisible();
     expect(screen.getByText('Form ID requires verification')).toBeVisible();
