@@ -137,7 +137,7 @@ describe('Configuration Export workspace', () => {
     expect(within(dialog).getByText(/1 field shares a sequence with another field/)).toBeVisible();
   });
 
-  it('shows a field detail inside the dialog and can return to the layout', async () => {
+  it('shows the selected field detail in a resizable pane beside the layout', async () => {
     const user = userEvent.setup();
     getExportRun.mockResolvedValue({ ...run,
       objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
@@ -154,15 +154,50 @@ describe('Configuration Export workspace', () => {
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
     const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
-    await user.click(within(dialog).getByRole('button', { name: 'Amount' }));
 
-    // Detail replaces nothing: the layout stays, the detail appears below it.
+    // Before a selection the detail pane says what to do.
+    expect(within(dialog).getByText('Select a field to see its detail.')).toBeVisible();
+    // The layout and the detail are separated by a keyboard-operable splitter,
+    // so neither pane's scrolling moves the other.
+    expect(within(dialog).getByRole('separator', { name: 'Resize the form layout and field detail' })).toBeVisible();
+    expect(within(dialog).getByRole('table', { name: 'Form fields' })).toBeVisible();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Amount' }));
     const detail = within(dialog).getByLabelText('Selected field detail');
     expect(detail).toHaveTextContent('Decimal');
     expect(detail).toHaveTextContent('15');
+    // The layout stays put beside it.
     expect(within(dialog).getByRole('table', { name: 'Form fields' })).toBeVisible();
-    await user.click(within(dialog).getByRole('button', { name: 'Back to fields' }));
-    expect(within(dialog).queryByLabelText('Selected field detail')).not.toBeInTheDocument();
+  });
+
+  it('reads a default value out of its wrapper object', async () => {
+    const user = userEvent.setup();
+    getExportRun.mockResolvedValue({ ...run,
+      objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
+        { ...object('entry', 'form', 'Hotel Entry'), definition: { formType: 'expenseEntry' } },
+        { ...object('personal', 'formField', 'Personal Expense'),
+          definition: { fieldSequence: 1, fieldName: 'Personal Expense', defaultValue: { code: null, value: 'false', listItemId: null, isValid: true } } },
+        { ...object('rejected', 'formField', 'Rejected'),
+          definition: { fieldSequence: 2, fieldName: 'Rejected', defaultValue: { code: null, value: 'stale', isValid: false } } }],
+      relationships: [...run.relationships,
+        { from: 'policy', to: 'hotel', type: 'policyExpenseType', source: 'v3', status: 'resolved' },
+        { from: 'hotel', to: 'entry', type: 'expenseTypeEntryForm', policyKey: 'policy', source: 'v3', status: 'resolved' },
+        { from: 'entry', to: 'personal', type: 'formField', source: 'v4', status: 'resolved' },
+        { from: 'entry', to: 'rejected', type: 'formField', source: 'v4', status: 'resolved' }],
+    });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = within(await screen.findByLabelText('Configuration relationships'));
+    await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
+    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
+
+    // The column shows the wrapped value, not the JSON object.
+    expect(fields.getByRole('row', { name: /Personal Expense/ })).toHaveTextContent('false');
+    expect(fields.getByRole('row', { name: /Personal Expense/ })).not.toHaveTextContent('isValid');
+    // isValid:false means the default cannot be applied, so nothing is claimed.
+    expect(fields.getByRole('row', { name: /Rejected/ })).not.toHaveTextContent('stale');
   });
 
   it('orders the form layout by sequence in the dialog and leaves out fields that have none', async () => {

@@ -96,6 +96,24 @@ export function laidOutFields(fields: ConfigObject[]): ConfigObject[] {
 /** A value that only the v4 definition provides; v1.1 has no equivalent. */
 const v4Only = (field: ConfigObject, key: string) => field.definition[key];
 
+/**
+ * The value a field defaults to, as a person reads it.
+ *
+ * v4 returns `defaultValue` as an object — `{ code, value, listItemId, isValid }`
+ * — not a scalar. `isValid: false` means the stored default cannot be applied,
+ * so there is no default to show. All 58 such fields in the US production
+ * snapshot are `isValid: true`, but the flag is the contract, not the shape.
+ */
+export function fieldDefault(field: ConfigObject): string | null {
+  const raw = field.definition.defaultValue;
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return String(raw);
+  const entry = raw as Record<string, unknown>;
+  if (entry.isValid === false) return null;
+  const value = entry.value ?? entry.code;
+  return value === undefined || value === null || value === '' ? null : String(value);
+}
+
 export function FormFieldsTable({ fields, selectedKey, onSelect, lists, onSelectList }: {
   fields: ConfigObject[]; selectedKey: string; onSelect: (key: string) => void;
   lists: (key: string) => ConfigObject[];
@@ -141,7 +159,7 @@ export function FormFieldsTable({ fields, selectedKey, onSelect, lists, onSelect
           <td className="break-all px-2 py-2 font-mono">{pretty(fieldId)}</td>
           <td className="break-words px-2 py-2 text-muted-foreground">{pretty(v4Only(field, 'controlType'))}</td>
           <td className="break-words px-2 py-2 text-muted-foreground">{pretty(v4Only(field, 'dataType'))}</td>
-          <td className="break-all px-2 py-2 text-muted-foreground">{pretty(v4Only(field, 'defaultValue'))}</td>
+          <td className="break-all px-2 py-2 text-muted-foreground">{pretty(fieldDefault(field))}</td>
           <td className="px-2 py-2 text-right tabular-nums text-muted-foreground">{pretty(v4Only(field, 'maximumLength'))}</td>
           <td className={'px-2 py-2 text-center ' + (required === 'Yes' ? 'font-medium' : 'text-muted-foreground')}>{required}</td>
           <td className="px-2 py-2">

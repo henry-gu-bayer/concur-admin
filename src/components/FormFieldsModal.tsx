@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { ConfigObject } from '../configurationExportTypes';
-import { FormFieldsTable, formLabel, formStatusLabel } from './ConfigurationFormFields';
+import { FormFieldsTable, fieldDefault, formLabel, formStatusLabel } from './ConfigurationFormFields';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { Modal } from './ui/Modal';
+import { ResizableDetailLayout } from './ui/Resizable';
 
 /**
  * One form's definition, its field layout, and the detail of a selected field.
@@ -32,33 +33,51 @@ export function FormFieldsModal({ form, fields, lists, onClose }: {
   if (!form) return null;
   const status = formStatusLabel(form);
   const back = () => { if (shownList) setShownList(null); else if (shownField) setShownField(null); };
-  const canGoBack = Boolean(shownList || shownField);
-  const title = shownList ? `List · ${shownList.name}` : shownField ? `Field · ${shownField.name}` : formLabel(form);
-  const description = shownList ? `Referenced by ${form.name}.` : shownField ? `In ${form.name}.` : form.name;
+  const canGoBack = Boolean(shownList);
+  const title = shownList ? `List · ${shownList.name}` : formLabel(form);
+  const description = shownList ? `Referenced by ${form.name}.` : form.name;
 
   return <Modal
     open
     onClose={onClose}
-    width="max-w-5xl"
+    width="max-w-6xl"
     title={title}
     description={description}
+    bodyClassName="px-0 py-0"
     footer={<div className="flex w-full items-center justify-end gap-2">
-      {canGoBack && <Button variant="ghost" onClick={back}>{shownList ? 'Back to form' : 'Back to fields'}</Button>}
+      {canGoBack && <Button variant="ghost" onClick={back}>Back to form</Button>}
       <Button variant="outline" onClick={onClose}>Close</Button>
     </div>}
   >
     {shownList
-      ? <ListDefinition list={shownList}/>
-      : <div className="space-y-3">
+      ? <div className="px-6 py-5"><ListDefinition list={shownList}/></div>
+      : <div className="space-y-3 px-6 py-5">
         <FormSummary form={form} status={status}/>
-        <FormFieldsTable
-          fields={fields}
-          selectedKey={shownField?.key ?? ''}
-          onSelect={(key) => setShownField(fields.find(field => field.key === key) ?? null)}
-          lists={lists}
-          onSelectList={setShownList}
+        {/* The layout and the selected field scroll independently, so reading a
+            field's detail never moves the row the reader came from. */}
+        <ResizableDetailLayout
+          label="Resize the form layout and field detail"
+          initialListPercent={62}
+          minListPercent={35}
+          maxListPercent={80}
+          minListWidth={360}
+          minDetailWidth={260}
+          resizeTitle="Drag to resize the field list and detail panes. Double-click to reset."
+          list={<div className="min-h-0 min-w-0">
+            <FormFieldsTable
+              fields={fields}
+              selectedKey={shownField?.key ?? ''}
+              onSelect={(key) => setShownField(fields.find(field => field.key === key) ?? null)}
+              lists={lists}
+              onSelectList={setShownList}
+            />
+          </div>}
+          detail={<div className="min-h-0 min-w-0 overflow-auto">
+            {shownField
+              ? <FieldDetail field={shownField} lists={lists(shownField.key)}/>
+              : <p className="rounded-md border border-dashed bg-card p-4 text-xs text-muted-foreground">Select a field to see its detail.</p>}
+          </div>}
         />
-        {shownField && <FieldDetail field={shownField} lists={lists(shownField.key)}/>}
       </div>}
   </Modal>;
 }
@@ -84,7 +103,7 @@ function FieldDetail({ field, lists }: { field: ConfigObject; lists: ConfigObjec
     ['Field ID', field.sourceIds.fieldId],
     ['Control type', data.controlType],
     ['Data type', data.dataType],
-    ['Default value', data.defaultValue],
+    ['Default value', fieldDefault(field)],
     ['Max length', data.maximumLength],
     ['Required', data.isRequired],
     ['Sequence', data.fieldSequence ?? data.Sequence],
