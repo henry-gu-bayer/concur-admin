@@ -10,11 +10,18 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
+  /**
+   * A height class (e.g. `h-[85vh]`). Setting it makes the dialog a flex column
+   * whose body takes the remaining space and scrolls, so a tall body (a form
+   * layout with dozens of rows) gets the whole viewport instead of being capped
+   * by the browser's default dialog sizing.
+   */
+  height?: string;
   className?: string;
   bodyClassName?: string;
 }
 
-export function Modal({ open, onClose, title, description, children, footer, width = 'max-w-lg', className = '', bodyClassName = '' }: ModalProps) {
+export function Modal({ open, onClose, title, description, children, footer, width = 'max-w-lg', height, className = '', bodyClassName = '' }: ModalProps) {
   const interactive = useContext(WorkspaceVisible) && open;
   const returnHome = useContext(ReturnHome);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -74,7 +81,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
         onClick={onClose}
         className="absolute inset-0 bg-foreground/40 animate-fade-in"
       />
-      <div ref={dialogRef} tabIndex={-1} className={`relative z-modal w-full ${width} rounded-lg border bg-card text-card-foreground shadow-xl animate-scale-in ${className}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>
+      <div ref={dialogRef} tabIndex={-1} className={`relative z-modal flex w-full flex-col ${height ?? ''} ${width} rounded-lg border bg-card text-card-foreground shadow-xl animate-scale-in ${className}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>
         <div className="flex shrink-0 items-start justify-between gap-4 border-b px-6 py-4">
           <div>
             <h2 id={titleId} className="text-lg font-semibold leading-tight">{title}</h2>
@@ -98,7 +105,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
             </button>
           </div>
         </div>
-        <div className={`px-6 py-5 ${bodyClassName}`}>{children}</div>
+        <div className={`min-h-0 flex-1 px-6 py-5 ${bodyClassName}`}>{children}</div>
         {footer && <div className="flex shrink-0 items-center justify-end gap-2 border-t px-6 py-4">{footer}</div>}
       </div>
     </div>

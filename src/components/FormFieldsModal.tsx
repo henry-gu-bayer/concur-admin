@@ -40,7 +40,8 @@ export function FormFieldsModal({ form, fields, lists, onClose }: {
   return <Modal
     open
     onClose={onClose}
-    width="max-w-6xl"
+    width="w-[92vw] max-w-[1600px]"
+    height="h-[88vh]"
     title={title}
     description={description}
     bodyClassName="px-0 py-0"
@@ -50,11 +51,13 @@ export function FormFieldsModal({ form, fields, lists, onClose }: {
     </div>}
   >
     {shownList
-      ? <div className="px-6 py-5"><ListDefinition list={shownList}/></div>
-      : <div className="space-y-3 px-6 py-5">
+      ? <div className="h-full overflow-auto px-6 py-5"><ListDefinition list={shownList}/></div>
+      : <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-5">
         <FormSummary form={form} status={status}/>
         {/* The layout and the selected field scroll independently, so reading a
-            field's detail never moves the row the reader came from. */}
+            field's detail never moves the row the reader came from. The dialog
+            takes most of the viewport because a form can lay out dozens of
+            rows and every extra row of height is one more row visible. */}
         <ResizableDetailLayout
           label="Resize the form layout and field detail"
           initialListPercent={62}
@@ -63,13 +66,14 @@ export function FormFieldsModal({ form, fields, lists, onClose }: {
           minListWidth={360}
           minDetailWidth={260}
           resizeTitle="Drag to resize the field list and detail panes. Double-click to reset."
-          list={<div className="min-h-0 min-w-0">
+          list={<div className="flex min-h-0 min-w-0 flex-col">
             <FormFieldsTable
               fields={fields}
               selectedKey={shownField?.key ?? ''}
               onSelect={(key) => setShownField(fields.find(field => field.key === key) ?? null)}
               lists={lists}
               onSelectList={setShownList}
+              fill
             />
           </div>}
           detail={<div className="min-h-0 min-w-0 overflow-auto">

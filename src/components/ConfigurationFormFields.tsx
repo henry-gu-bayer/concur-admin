@@ -114,11 +114,17 @@ export function fieldDefault(field: ConfigObject): string | null {
   return value === undefined || value === null || value === '' ? null : String(value);
 }
 
-export function FormFieldsTable({ fields, selectedKey, onSelect, lists, onSelectList }: {
+export function FormFieldsTable({ fields, selectedKey, onSelect, lists, onSelectList, fill = false }: {
   fields: ConfigObject[]; selectedKey: string; onSelect: (key: string) => void;
   lists: (key: string) => ConfigObject[];
   /** When set, a list name opens the list instead of selecting its object. */
   onSelectList?: (list: ConfigObject) => void;
+  /**
+   * Fill the parent instead of capping at 24rem. A dialog that gives the table
+   * most of the viewport should let it use that height; the fixed cap exists for
+   * the inline placements, where the table sits inside a scrolling page.
+   */
+  fill?: boolean;
 }) {
   const rows = laidOutFields(fields);
   const unplaced = fields.filter(field => fieldSequence(field) === null).length;
@@ -126,7 +132,7 @@ export function FormFieldsTable({ fields, selectedKey, onSelect, lists, onSelect
   // one with another field.
   const merged = fields.length - rows.length - unplaced;
   if (!fields.length) return <p className="py-2 text-xs text-muted-foreground">No form fields retrieved</p>;
-  return <div className="max-h-96 overflow-auto rounded-md border bg-card" tabIndex={0} aria-label="Form fields table scroll area">
+  return <div className={(fill ? 'flex min-h-0 flex-1 flex-col ' : 'max-h-96 ') + 'overflow-auto rounded-md border bg-card'} tabIndex={0} aria-label="Form fields table scroll area">
     <table className="w-full min-w-[52rem] text-left text-xs" aria-label="Form fields">
       <thead className="sticky top-0 z-10 bg-muted text-muted-foreground">
         <tr className="[&>th]:px-2 [&>th]:py-2">
