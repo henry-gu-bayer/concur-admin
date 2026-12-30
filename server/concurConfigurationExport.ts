@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ConfigExportOptions, ConfigExportSummary, ConfigExportView, ConfigJobState, ConfigObject, ConfigRecord } from '../src/configurationExportTypes';
@@ -764,11 +764,26 @@ export async function handleConfigurationExport(req: IncomingMessage, res: Serve
       if (running) return send(res, 200, view(running));
       const run = createRun(entity, options); launch(run); return send(res, 201, view(run));
     }
-    const match = path.match(/^\/runs\/([a-f0-9-]+)(?:\/(pause|cancel|resume|retry|export|items))?$/);
+    const match = path.match(/^\/runs\/([a-f0-9-]+)(?:\/(pause|cancel|resume|retry|export|items|delete))?$/);
     if (!match) return send(res, 404, { error: 'Configuration export route not found' });
     const run = loadRun(entity, match[1], !!match[2]); if (!run) return send(res, 404, { error: 'Configuration export run not found' });
     const action = match[2];
     if (!action) return send(res, 200, view(run));
+    if (action === 'delete') {
+      // Delete removes the run and everything it persisted. It refuses only while
+      // the run is still writing, because the worker would recreate the folder it
+      // is checkpointing into; cancel first, then delete.
+      if (isRunning(run.state)) return send(res, 409, { error: 'Cancel the run before deleting it.' });
+      const directory = join(dir(entity), run.id);
+      // Drop the in-memory copy first so a stale view cannot resurrect it.
+      active.delete(activeKey(entity, run.id));
+      try {
+        rmSync(directory, { recursive: true, force: true });
+      } catch (error) {
+        return send(res, 500, { error: `Could not delete the run folder: ${error instanceof Error ? error.message : String(error)}` });
+      }
+      return send(res, 200, { deleted: run.id });
+    }
     if (action === 'items') {
       const listId = url.searchParams.get('listId') ?? ''; const offset = bounded(url.searchParams.get('offset'), 0, 0, 10000000);
       const items = Object.values(run.objects).filter(obj => obj.type === 'listItem' && sameId(str(obj.definition.listId), listId)).sort((a, b) => Number(a.definition.level) - Number(b.definition.level) || a.name.localeCompare(b.name));

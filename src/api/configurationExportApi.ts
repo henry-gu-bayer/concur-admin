@@ -12,6 +12,8 @@ export const getExportRuns = (entityId: string) => request<{runs: ConfigExportSu
 export const getExportRun = (entityId: string, id: string) => request<ConfigExportView>(entityId, `/runs/${encodeURIComponent(id)}`);
 export const startExportRun = (entityId: string, options: ConfigExportOptions) => request<ConfigExportView>(entityId, '/runs', options);
 export const changeExportRun = (entityId: string, id: string, action: 'pause' | 'cancel' | 'resume' | 'retry', options: Partial<ConfigExportOptions> = {}) => request<ConfigExportView>(entityId, `/runs/${encodeURIComponent(id)}/${action}`, options);
+/** Remove a run and everything it persisted. Refused while it is still running. */
+export const deleteExportRun = (entityId: string, id: string) => request<{ deleted: string }>(entityId, `/runs/${encodeURIComponent(id)}/delete`, {});
 export const getExportListItems = (entityId: string, id: string, listId: string, offset: number) => request<ConfigListItemsPage>(entityId, `/runs/${encodeURIComponent(id)}/items?${new URLSearchParams({ listId, offset: String(offset) })}`);
 export async function downloadConfiguration(entityId: string, run: ConfigExportView, listItems: boolean, sourceReferences: boolean): Promise<Blob> {
   const response = await fetch(`${BASE}/runs/${encodeURIComponent(run.id)}/export?${new URLSearchParams({ revision: String(run.revision), listItems: listItems ? 'all' : 'definitions', sourceReferences: String(sourceReferences) })}`, { headers: entityRequestHeaders(entityId), cache: 'no-store' });

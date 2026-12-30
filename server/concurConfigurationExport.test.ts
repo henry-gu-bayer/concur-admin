@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeJsonSnapshot } from './snapshotFiles';
 import { addExpenseType, addObject, attachFields, assignment } from './configExportGraph';
-import { configurationExportTest as runner } from './concurConfigurationExport';
+import { configurationExportTest as runner, handleConfigurationExport } from './concurConfigurationExport';
 import * as sources from './configExportSources';
 import { localRoutePolicy } from './httpSafety';
 import type { ConfigExportOptions } from '../src/configurationExportTypes';
@@ -18,6 +19,28 @@ beforeEach(() => {
   writeJsonSnapshot(join(directory, 'us-uat', 'expense-groups.json'), { retrievedAt: '2026-12-24T00:00:00Z', groups: [g] });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(directory, { recursive: true, force: true }); });
+
+/**
+ * Drives the real handler so a delete is exercised end to end: the route match,
+ * the running guard, the folder removal and the response body. A unit test on a
+ * helper would miss the route regex, which is where a typo breaks the feature.
+ */
+async function route(path: string, body = '{}') {
+  // `body()` reads the request with `for await`, so the fake needs an async
+  // iterator rather than emitted events.
+  const req = { method: 'POST', url: `/api/local/configuration-exports${path}`, headers: {}, destroy: vi.fn(), async *[Symbol.asyncIterator]() { yield Buffer.from(body); } };
+  const res = { status: 0, body: undefined as unknown, writeHead: vi.fn((code: number) => { res.status = code; }), end: vi.fn((text: string) => { res.body = JSON.parse(text); }) };
+  await handleConfigurationExport(req as unknown as IncomingMessage, res as unknown as ServerResponse, 'us-uat');
+  return res;
+}
+
+/** Start a run the way the UI does, so it is active and persisted like a real one. */
+async function startRun(): Promise<{ id: string; folder: string }> {
+  const res = await route('/runs', JSON.stringify({ groupId: options.groupId, scanReports: false, listItems: false }));
+  const id = (res.body as { id?: string }).id;
+  if (!id) throw new Error(`The run was not created: ${JSON.stringify(res.body)}`);
+  return { id, folder: join(directory, 'us-uat', 'configuration-exports', id) };
+}
 
 describe('configuration export discovery', () => {
   it('uses approved group reports by type, inspects the newest shared report once and skips covered pages', async () => {
@@ -510,5 +533,34 @@ describe('configuration export discovery', () => {
   it('requires POST and same-origin protection for run mutations, while export is GET', () => {
     expect(localRoutePolicy('/api/local/configuration-exports/runs/x/pause')).toEqual({ methods: ['POST'], sameOrigin: true });
     expect(localRoutePolicy('/api/local/configuration-exports/runs/x/export?revision=1')).toEqual({ methods: ['GET'] });
+    // Delete is a mutation too: without this it would be accepted as a plain GET
+    // and a cross-site link could wipe a run.
+    expect(localRoutePolicy('/api/local/configuration-exports/runs/x/delete')).toEqual({ methods: ['POST'], sameOrigin: true });
+  });
+
+  it('deletes a saved run and everything it persisted, then reports it as missing', async () => {
+    const { id, folder } = await startRun();
+    expect(existsSync(folder)).toBe(true);
+    // A finished run is what the operator deletes in practice; an in-flight one
+    // would recreate the folder it is checkpointing into.
+    const saved = JSON.parse(readFileSync(join(folder, 'run.json'), 'utf8'));
+    writeJsonSnapshot(join(folder, 'run.json'), { ...saved, state: 'finished' });
+    const res = await route(`/runs/${id}/delete`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ deleted: id });
+    expect(existsSync(folder)).toBe(false);
+    // The id no longer resolves, so the UI cannot keep polling a deleted run.
+    expect((await route(`/runs/${id}`)).status).toBe(404);
+  });
+
+  it('refuses to delete a run that is still writing, so the worker cannot recreate it', async () => {
+    // A source that never settles keeps the run in `running` without any timer,
+    // which is exactly the window where deleting would race the checkpoint.
+    vi.spyOn(sources, 'createExportSource').mockReturnValue({ json: () => new Promise<never>(() => {}), xml: vi.fn() });
+    const { id, folder } = await startRun();
+    const res = await route(`/runs/${id}/delete`);
+    expect(res.status).toBe(409);
+    expect((res.body as { error: string }).error).toMatch(/Cancel the run/);
+    expect(existsSync(folder)).toBe(true);
   });
 });

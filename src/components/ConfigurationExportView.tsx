@@ -2,7 +2,7 @@ import { FormFieldsTable, fieldLabel, formLabel, formStatusLabel } from './Confi
 import { ConfigurationRelationships } from './ConfigurationRelationships';
 import countries from '../data/countries.json';
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { changeExportRun, downloadConfiguration, getExportGroups, getExportListItems, getExportRun, getExportRuns, startExportRun } from '../api/configurationExportApi';
+import { changeExportRun, deleteExportRun, downloadConfiguration, getExportGroups, getExportListItems, getExportRun, getExportRuns, startExportRun } from '../api/configurationExportApi';
 import type { ConfigExportOptions, ConfigExportView, ConfigExportSummary, ConfigGroupChoice, ConfigListItemsPage, ConfigObject, ConfigObjectType, ConfigStatus } from '../configurationExportTypes';
 import { WorkspaceVisible } from '../state/workspaceVisibility';
 import { navigateToCategory, subscribeViewNavigation, takeConfigurationGroup } from '../state/viewNavigation';
@@ -133,6 +133,10 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
   // success needs a line that names what was written.
   const [exportError, setExportError] = useState(''); const [exported, setExported] = useState<{ fileName: string; revision: number; listItems: boolean; evidence: boolean } | null>(null);
   const [selectedRun, setSelectedRun] = useState('');
+  // Deleting a run throws away its checkpoint and every object it collected, so
+  // it goes through a confirmation that names the run rather than acting on the
+  // first click.
+  const [deleteOpen, setDeleteOpen] = useState(false); const [deleteConfirm, setDeleteConfirm] = useState('');
   /** True once the operator has a group and has not asked to change it. */
   const [compact, setCompact] = useState(false);
   const countryHint = useMemo(() => {
@@ -181,6 +185,18 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
     return () => { disposed = true; window.clearInterval(timer); };
   }, [entityId, groupId, runs, selectedRun, visible]);
   const action = async (kind: 'pause' | 'cancel' | 'resume' | 'retry') => { if (!run) return; setError(''); setBusy(true); try { const data = await changeExportRun(entityId, run.id, kind, { maxReports: options.maxReports, maxRequests: options.maxRequests, lookbackDays: options.lookbackDays, listItems: options.listItems }); setRun(data); await refreshIndex(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } };
+  const removeRun = async () => {
+    if (!run) return;
+    setError(''); setBusy(true);
+    try {
+      await deleteExportRun(entityId, run.id);
+      // Clear the selection before refreshing: the effect that loads a run would
+      // otherwise keep polling the id that no longer exists and surface a 404.
+      setSelectedRun(''); setRun(null); setSelected('');
+      setDeleteOpen(false);
+      await refreshIndex();
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); }
+  };
   const retrieve = async (refresh: boolean) => { setError(''); setBusy(true); try { const data = await startExportRun(entityId, { ...options, groupId, refresh }); setRun(data); setSelectedRun(data.id); await refreshIndex(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } };
   const reloadGroups = async () => { setBusy(true); setError(''); try { await refreshIndex(true); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); } };
   useEffect(() => { if (run) setOptions({ ...run.options }); }, [run?.id]); // Initialize editable limits for the selected saved run.
@@ -276,7 +292,7 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
       </div>
       <Button variant="outline" size="md" loading={busy} title="Retrieve expense groups" aria-label="Retrieve expense groups" onClick={reloadGroups}><ArrowClockwiseIcon size={18}/></Button><Button disabled={!groupId || running(run)} loading={busy} onClick={() => retrieve(!!run)}>{run ? 'Refresh from API' : 'Retrieve configuration'}</Button><Button variant="outline" disabled={!run || running(run)} onClick={() => { setExportItems(run?.options.listItems ?? true); setExportError(''); setExportOpen(true); }}><DownloadSimpleIcon size={16}/>Export JSON</Button></div>
       </>}
-      {run && <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs"><Badge tone={running(run) ? 'primary' : run.state === 'finished' ? 'success' : 'warning'} dot>{run.state}</Badge>{running(run) && <CircleNotchIcon size={15} className="animate-spin text-primary"/>}<span className="font-medium">{run.stage}</span><span className="text-muted-foreground">· {run.assignmentsObserved}/{run.assignmentsExpected} observed · {run.assignmentsEnriched} with metadata · {run.listsResolved}/{run.listsKnown} lists · {run.requests}/{run.options.maxRequests} requests</span><div className="ml-auto flex flex-wrap items-center gap-2">{matches.length > 1 && <Select aria-label="Saved run" className="h-8 max-w-[14rem]" value={run.id} onChange={event => setSelectedRun(event.target.value)}>{matches.map(item => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString()} · {item.id === run.id ? run.state : item.state}</option>)}</Select>}{running(run) ? <><Button size="sm" variant="outline" disabled={run.state !== 'running' || busy} onClick={() => action('pause')}>Pause</Button><Button size="sm" variant="outline" disabled={busy || run.state === 'cancelling'} onClick={() => action('cancel')}>Cancel</Button></> : <><Button size="sm" variant="outline" loading={busy} disabled={budgetNeedsIncrease} onClick={() => action('resume')}>{run.state === 'finished' ? 'Scan remaining' : 'Resume'}</Button>{run.gaps.some(gap => gap.retryable) && <Button size="sm" variant="outline" disabled={busy || budgetNeedsIncrease} onClick={() => action('retry')}>Retry failed</Button>}</>}</div></div>}
+      {run && <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs"><Badge tone={running(run) ? 'primary' : run.state === 'finished' ? 'success' : 'warning'} dot>{run.state}</Badge>{running(run) && <CircleNotchIcon size={15} className="animate-spin text-primary"/>}<span className="font-medium">{run.stage}</span><span className="text-muted-foreground">· {run.assignmentsObserved}/{run.assignmentsExpected} observed · {run.assignmentsEnriched} with metadata · {run.listsResolved}/{run.listsKnown} lists · {run.requests}/{run.options.maxRequests} requests</span><div className="ml-auto flex flex-wrap items-center gap-2">{matches.length > 1 && <Select aria-label="Saved run" className="h-8 max-w-[14rem]" value={run.id} onChange={event => setSelectedRun(event.target.value)}>{matches.map(item => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString()} · {item.id === run.id ? run.state : item.state}</option>)}</Select>}{running(run) ? <><Button size="sm" variant="outline" disabled={run.state !== 'running' || busy} onClick={() => action('pause')}>Pause</Button><Button size="sm" variant="outline" disabled={busy || run.state === 'cancelling'} onClick={() => action('cancel')}>Cancel</Button></> : <><Button size="sm" variant="outline" loading={busy} disabled={budgetNeedsIncrease} onClick={() => action('resume')}>{run.state === 'finished' ? 'Scan remaining' : 'Resume'}</Button>{run.gaps.some(gap => gap.retryable) && <Button size="sm" variant="outline" disabled={busy || budgetNeedsIncrease} onClick={() => action('retry')}>Retry failed</Button>}</>}<Button size="sm" variant="ghost" disabled={busy || running(run)} onClick={() => { setDeleteConfirm(''); setDeleteOpen(true); }}>Delete run</Button></div></div>}
       {budgetPaused && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <p>API request limit reached. Raise the budget in Settings, then resume.</p>
         <Button variant="outline" size="sm" onClick={() => navigateToCategory('settings')}>Open Settings</Button>
@@ -310,6 +326,18 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
         {/* The dialog is modal and aria-modal, so an error shown behind it would be
             invisible and unannounced. It belongs here, above the actions. */}
         {exportError && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive"><p className="font-medium">The configuration was not exported.</p><p className="mt-1">{exportError}</p><p className="mt-1 text-muted-foreground">Try again, or close this dialog and check the run status above.</p></div>}
+      </div>}
+    </Modal>
+    <Modal open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete this run?" description="The checkpoint, every retrieved object and the export history for this run are removed from local storage." footer={<><Button variant="outline" onClick={() => setDeleteOpen(false)}>Keep run</Button><Button variant="destructive" loading={busy} disabled={deleteConfirm !== run?.id} onClick={removeRun}>Delete run</Button></>}>
+      {run && <div className="space-y-2 text-sm">
+        <p className="font-semibold">{run.groupName} · Revision {run.revision}</p>
+        <p className="text-xs text-muted-foreground">Started {new Date(run.startedAt).toLocaleString()} · {run.state} · {run.objectCount} objects · {run.requests} requests.</p>
+        <p className="text-xs text-muted-foreground">This cannot be undone. Concur itself is not modified — only the local copy under the data folder. Retrieve the configuration again to rebuild it, which costs a full API run.</p>
+        {/* Deleting is permanent, so the button stays off until the operator
+            types the run ID. */}
+        <label className="mt-2 block text-xs font-medium">Type <code className="rounded bg-muted px-1 py-0.5">{run.id}</code> to confirm
+          <Input className="mt-1 h-8" aria-label="Confirm run ID" value={deleteConfirm} onChange={event => setDeleteConfirm(event.target.value)}/>
+        </label>
       </div>}
     </Modal>
   </section>;
