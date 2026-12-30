@@ -291,6 +291,43 @@ describe('Configuration Export workspace', () => {
     expect(refs.map(ref => [ref.assignment.policy.key, ref.assignment.form?.key, ref.field.key]))
       .toEqual([['policy', 'form', 'field'], ['policy', 'entry', 'f2']]);
   });
+  it('updates the detail pane when a row is selected in any category tab', async () => {
+    // Expanding used to set a suppression flag that made the effect skip the
+    // tab switch and the selection, so the detail pane kept the previous object
+    // — a payment type or attendee type click left the group on screen.
+    const user = userEvent.setup();
+    getExportRun.mockResolvedValue({ ...run,
+      objects: [...run.objects, object('guest', 'attendeeType', 'Business Guest')],
+      relationships: [...run.relationships, { from: 'group', to: 'guest', type: 'groupAttendeeType', status: 'resolved' }],
+    });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = within(await screen.findByLabelText('Configuration relationships'));
+    const inspector = screen.getByRole('complementary', { name: 'Configuration object details' });
+    expect(within(inspector).getByRole('heading', { name: 'Bayer Austria' })).toBeInTheDocument();
+
+    await user.click(graph.getByRole('tab', { name: /Attendee Types/ }));
+    // Every category row is named, so it is reachable by its object name.
+    await user.click(graph.getByRole('button', { name: 'Business Guest' }));
+    expect(within(inspector).getByRole('heading', { name: 'Business Guest' })).toBeInTheDocument();
+  });
+
+  it('keeps the relationship list scrollable inside its own pane', async () => {
+    // The list must scroll in place; before the height chain was fixed the pane
+    // grew to fit every row and the whole page scrolled instead.
+    const user = userEvent.setup();
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await screen.findByRole('option', { name: 'Bayer Austria' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = await screen.findByLabelText('Configuration relationships');
+    // The scroll region is a focusable element with its own overflow.
+    const results = within(graph).getByLabelText('Relationship results');
+    expect(results).toHaveClass('overflow-auto');
+    expect(results).toHaveClass('min-h-0');
+    expect(results).toHaveClass('flex-1');
+  });
+
   it('navigates configuration relationships and shows coverage before export', async () => {
     const user = userEvent.setup();
     render(<ConfigurationExportView entityId="us-uat" />);

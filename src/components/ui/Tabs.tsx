@@ -41,8 +41,10 @@ export function Tabs({ tabs, active, onChange }: TabsProps) {
 }
 
 export function TabPanel({ children }: { children: ReactNode }) {
+  // `min-h-0` lets a panel that hosts its own scrolling region (a workspace with
+  // fixed-height panes) shrink instead of forcing the page to grow.
   return (
-    <div role="tabpanel" className="pt-4 animate-fade-in">
+    <div role="tabpanel" className="min-h-0 pt-4 animate-fade-in">
       {children}
     </div>
   );

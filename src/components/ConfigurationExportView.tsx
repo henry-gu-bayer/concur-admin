@@ -195,7 +195,7 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
       // and silent to a screen reader.
       setExportError(err instanceof Error ? err.message : String(err));
     } finally { setBusy(false); } };
-  return <section className="flex min-w-0 min-h-0 flex-col gap-3 xl:h-full" aria-label="Configuration export workspace">
+  return <section className="flex min-w-0 min-h-0 h-full flex-col gap-3" aria-label="Configuration export workspace">
     <div className="shrink-0 space-y-2 rounded-lg border bg-card p-3">
       <div className="flex flex-wrap items-end gap-2"><div className="relative min-w-[10rem] flex-1" onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setGroupSearch('');

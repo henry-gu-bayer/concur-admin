@@ -160,7 +160,13 @@ export function ResizableDetailLayout({
     <div
       ref={containerRef}
       style={style}
-      className="grid min-h-0 gap-y-4 xl:flex-1 xl:grid-cols-[var(--pane-layout)] xl:gap-y-0"
+      // The panes only split side by side from `xl`; below that they stack, and
+      // the stacked rows are weighted so the list keeps most of the height and
+      // the detail gets a readable share rather than an even split.
+      // The container has to own the height in both cases, otherwise a pane's
+      // `overflow-auto` never activates and the whole page scrolls instead of
+      // the pane — which is what a long relationship list did.
+      className="grid min-h-0 flex-1 grid-rows-[minmax(0,3fr)_minmax(0,2fr)] gap-y-4 overflow-hidden xl:grid-cols-[var(--pane-layout)] xl:grid-rows-1 xl:gap-y-0"
     >
       {list}
       <div

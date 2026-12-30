@@ -18,7 +18,7 @@ import { TabPanel, Tabs } from './ui/Tabs';
  */
 export function ExpenseConfigView({ entityId }: { entityId: string }) {
   const [tab, setTab] = useState<'group' | 'user'>('group');
-  return <div className="flex min-h-0 flex-col gap-3">
+  return <div className="flex h-full min-h-0 flex-col gap-3">
     <div className="shrink-0 overflow-x-auto whitespace-nowrap">
       <Tabs
         active={tab}

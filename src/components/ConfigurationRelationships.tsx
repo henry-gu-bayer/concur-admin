@@ -97,7 +97,6 @@ export function ConfigurationRelationships({ run, selectedKey, onSelect }: { run
   /** The form whose field layout is open in the dialog. */
   const [openForm, setOpenForm] = useState<ConfigObject | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const localSelection = useRef<string>();
   const selected = model.objects.get(selectedKey);
   const groups = [
     { id: 'policies', label: 'Policies', items: model.policies },
@@ -111,10 +110,6 @@ export function ConfigurationRelationships({ run, selectedKey, onSelect }: { run
 
   // A selection from search or the inspector opens its containing rows.
   useEffect(() => {
-    if (localSelection.current === selectedKey) {
-      localSelection.current = undefined;
-      return;
-    }
     if (!selected || selected.type === 'expenseGroup') return;
     const category = groups.find(group => group.items.some(item => item.key === selectedKey))?.id;
     setTab(category ?? 'policies');
@@ -149,14 +144,18 @@ export function ConfigurationRelationships({ run, selectedKey, onSelect }: { run
     if (next.has(key)) next.delete(key);
     else {
       next.add(key);
-      if (objectKey !== selectedKey) localSelection.current = objectKey;
+      // Selecting here is what feeds the detail pane. The effect below reacts to
+      // a selection made *outside* this view (search, the inspector) and opens
+      // the containing rows; it is not needed for a click that already knows
+      // which row it is opening, so no suppression flag is set — doing that also
+      // skipped the tab switch and left the detail pane on the previous object.
       select(objectKey);
     }
     setOpen(next);
   };
   if (!model.root) return <p>No group loaded.</p>;
   const expandable = tab === 'policies' || tab === 'lists';
-  return <section aria-label="Configuration relationships" className="flex min-h-0 min-w-0 flex-col rounded-lg border bg-card xl:overflow-hidden">
+  return <section aria-label="Configuration relationships" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
     <div className="shrink-0 px-3 pt-3">
       <div className="flex flex-wrap items-center gap-2 pb-2">
         <button className="text-left text-sm font-semibold hover:underline" onClick={() => select(model.root!.key)}>{model.root.name}</button>
@@ -197,7 +196,7 @@ export function ConfigurationRelationships({ run, selectedKey, onSelect }: { run
           return <Fragment key={item.key}>
             <tr className={rowClass(item.key === selectedKey)} aria-current={item.key === selectedKey}>
               <td className={cell}>{expandable ? <Disclosure item={item} open={expanded} toggle={() => toggle(item.key, item.key)}/> :
-                <button className={link} onClick={() => select(item.key)}><Name item={item}/></button>}</td>
+                <button className={link} aria-label={item.name} onClick={() => select(item.key)}><Name item={item}/></button>}</td>
               {tab === 'policies' && <>
                 <td className={cell}>{new Set(rows.filter(row => row.expenseType && !row.expenseType.definition.isCategory).map(row => row.expenseType?.key)).size}</td>
                 <td className={cell}>{rows.filter(row => !row.expenseType).length}</td>
