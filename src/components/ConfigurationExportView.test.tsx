@@ -2,7 +2,7 @@ import { cleanup, render, screen, within, waitFor } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { relationshipsOf } from './configurationRelationshipsModel';
-import { ConfigurationExportView } from './ConfigurationExportView';
+import { ConfigurationExportView, configurationFileName } from './ConfigurationExportView';
 import type { ConfigExportView, ConfigObject, ConfigObjectType } from '../configurationExportTypes';
 
 const { getExportGroups, getExportRuns, getExportRun, downloadConfiguration, getRetrievalSettings } = vi.hoisted(() => ({ getExportGroups: vi.fn(), getExportRuns: vi.fn(), getExportRun: vi.fn(), downloadConfiguration: vi.fn(), getRetrievalSettings: vi.fn() }));
@@ -35,6 +35,27 @@ beforeEach(() => {
   }
 });
 afterEach(cleanup);
+describe('configurationFileName', () => {
+  it('names the package after the group and the start date', () => {
+    expect(configurationFileName('Bayer Austria', '2026-12-24T00:00:00Z')).toBe('Bayer Austria-2026-12-24.json');
+  });
+
+  it('keeps a name a filesystem can store', () => {
+    // The catalogue really contains these; a name with a rejected character
+    // makes the browser drop the download without telling the operator.
+    expect(configurationFileName('*Global', '2026-12-30T00:00:00Z')).toBe('Global-2026-12-30.json');
+    expect(configurationFileName('\t Bayer Pharma Chemicals', '2026-12-30T00:00:00Z')).toBe('Bayer Pharma Chemicals-2026-12-30.json');
+    expect(configurationFileName('A/B: C?', '2026-12-30T00:00:00Z')).toBe('A-B- C--2026-12-30.json');
+  });
+
+  it('never produces a trailing space or dot, which Windows refuses', () => {
+    expect(configurationFileName('Bayer Austria. ', '2026-12-30T00:00:00Z')).toBe('Bayer Austria-2026-12-30.json');
+  });
+
+  it('falls back to a usable name when the group name is empty', () => {
+    expect(configurationFileName('   ', '2026-12-30T00:00:00Z')).toBe('configuration-2026-12-30.json');
+  });
+});
 describe('Configuration Export workspace', () => {
   it('states the scope a run would use, reading it from the saved settings', async () => {
     // The controls live on the Settings page and the scope moved into the
@@ -392,7 +413,7 @@ describe('Configuration Export workspace', () => {
     // The dialog closes and a status line says what was written.
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export configuration JSON' })).not.toBeInTheDocument());
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent('bayer-austria-configuration-r3-2026-12-24.json');
+    expect(status).toHaveTextContent('Bayer Austria-2026-12-24.json');
     expect(status).toHaveTextContent('revision 3');
     expect(status).toHaveTextContent('with list items');
   });

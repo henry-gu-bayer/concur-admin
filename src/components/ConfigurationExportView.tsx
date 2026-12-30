@@ -20,6 +20,29 @@ const LABELS: Record<string, string> = { groupPolicy: 'Policy', groupPaymentType
 const running = (run: ConfigExportSummary | null) => !!run && ['running', 'pausing', 'cancelling'].includes(run.state);
 const statusTone = (status: ConfigStatus) => status === 'resolved' ? 'success' : status === 'conflict' ? 'destructive' : status === 'legacy' ? 'muted' : 'warning';
 const pretty = (value: unknown) => value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+
+/**
+ * File name for a downloaded package: `<group name>-YYYY-MM-DD.json`.
+ *
+ * The group name is kept as the operator sees it, with only the characters a
+ * filesystem rejects replaced — the catalogue really does contain `*Global` and
+ * a name that starts with a tab, and a download that silently fails to save is
+ * worse than a slightly normalised name. Runs of whitespace collapse to one
+ * space and leading/trailing dots and spaces are trimmed, because Windows
+ * refuses a name ending in either.
+ */
+export function configurationFileName(groupName: string, startedAt: string): string {
+  const date = /^\d{4}-\d{2}-\d{2}/.test(startedAt) ? startedAt.slice(0, 10) : new Date(startedAt).toISOString().slice(0, 10);
+  const safe = groupName
+    // Collapse whitespace first: a tab or newline is a control character, so
+    // replacing it in the illegal-character pass would leave a stray dash that
+    // the whitespace pass can no longer fold away.
+    .replace(/\s+/g, ' ')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+    .replace(/^[\s.\-]+|[\s.]+$/g, '')
+    .slice(0, 120) || 'configuration';
+  return `${safe}-${date}.json`;
+}
 /**
  * Fallback until the saved settings arrive. The retrieval scope itself lives on
  * the Settings page now; this only seeds the first render so the toolbar does
@@ -198,7 +221,7 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
     for (const gap of run?.gaps ?? []) counts.set(gap.stage, (counts.get(gap.stage) ?? 0) + 1);
     return [...counts].map(([stage, count]) => count > 1 ? `${stage} ×${count}` : stage).join(', ');
   }, [run?.gaps]);
-  const handleDownload = async () => { if (!run) return; setBusy(true); setExportError(''); setError(''); try { const blob = await downloadConfiguration(entityId, run, exportItems, evidence); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `concur-${run.groupName.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-configuration-r${run.revision}-${run.startedAt.slice(0, 10)}.json`; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); setExported({ fileName: anchor.download, revision: run.revision, listItems: exportItems, evidence }); setExportOpen(false); } catch (err) {
+  const handleDownload = async () => { if (!run) return; setBusy(true); setExportError(''); setError(''); try { const blob = await downloadConfiguration(entityId, run, exportItems, evidence); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = configurationFileName(run.groupName, run.startedAt); anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); setExported({ fileName: anchor.download, revision: run.revision, listItems: exportItems, evidence }); setExportOpen(false); } catch (err) {
       // Keep the dialog open: the user is mid-decision and the toolbar alert is
       // covered by the modal backdrop, so an error shown there would be invisible
       // and silent to a screen reader.
