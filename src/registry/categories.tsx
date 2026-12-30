@@ -1,4 +1,3 @@
-import { ConfigurationExportView } from '../components/ConfigurationExportView';
 import { CategoryDescriptor } from '../types';
 import { ApiLogsView } from '../components/ApiLogsView';
 import { ExpenseConfigView } from '../components/ExpenseConfigView';
@@ -9,6 +8,7 @@ import { LocationsView } from '../components/LocationsView';
 import { ReportBatchView } from '../components/ReportBatchView';
 import { ReportsView } from '../components/ReportsView';
 import { SaeCheckView } from '../components/SaeCheckView';
+import { SettingsView } from '../components/SettingsView';
 import { UsersView } from '../components/UsersView';
 import { icons } from './icons';
 
@@ -43,20 +43,10 @@ export const categories: CategoryDescriptor[] = [
     id: 'expense-config',
     label: 'Expense Group Configuration',
     group: 'Foundation data',
-    summary: 'Browse policies, expense types, and payment types.',
-    description: 'Query user expense group configuration (policies, expense types, payment types, attendee types, groups) via Concur v4 API by login ID. Also browse all groups, policies, and expense types via v3 API.',
+    summary: 'Browse a group’s policies, forms and lists, then export them.',
+    description: 'Select an expense group, inspect its policies and expense types, discover Report Header and Expense Entry forms from verified reports, review coverage, and export the field and list dependencies as JSON. Retrieval can be paused or resumed; its scope lives in Settings.',
     icon: icons['expense-config'],
-    render: () => <ExpenseConfigView />,
-  },
-
-  {
-    id: 'configuration-export',
-    label: 'Configuration Export',
-    group: 'Foundation data',
-    summary: 'Discover group configuration, form fields and list dependencies, then export JSON.',
-    description: 'Select an expense group, inspect policies and expense types, discover Report Header and Expense Entry forms from verified reports, and export their field and list dependencies with coverage and source metadata. Background retrieval can be paused or resumed.',
-    icon: icons['configuration-export'],
-    render: ({ entityId }) => <ConfigurationExportView entityId={entityId} />,
+    render: ({ entityId }) => <ExpenseConfigView entityId={entityId} />,
   },
   {
     id: 'locations',
@@ -127,6 +117,17 @@ export const categories: CategoryDescriptor[] = [
     icon: icons['api-logs'],
     sidebarFooter: true,
     render: () => <ApiLogsView />,
+  },
+
+  {
+    id: 'settings',
+    label: 'Settings',
+    group: 'Operations',
+    summary: 'Adjust the parameters retrieval runs with.',
+    description: 'Retrieval scope for configuration export: report lookback, report and request limits, report country, and whether to include list items. Saved on the server and used as the default for every run.',
+    icon: icons.settings,
+    sidebarFooter: true,
+    render: () => <SettingsView />,
   },
 
   // Expense Policies / Expense Types / Payment Types / Attendee Types are NOT

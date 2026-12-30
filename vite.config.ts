@@ -70,6 +70,7 @@ import {
 } from './server/concurTravelProfiles';
 import { handleSaeCheck } from './server/saeCheck';
 import { handleConfigurationExport } from './server/concurConfigurationExport';
+import { handleGetSettings, handleSaveSettings } from './server/settings';
 import {
   handleCancelReportBatch,
   handleDeleteAllReportResults,
@@ -202,6 +203,9 @@ function concurBackendPlugin(env: Record<string, string>): Plugin {
         }
         if (url.startsWith('/api/local/configuration-exports/')) {
           void handleConfigurationExport(req, res, entityId);
+        } else if (url.split('?')[0] === '/api/local/settings') {
+          if (req.method === 'POST') void handleSaveSettings(req, res, entityId);
+          else handleGetSettings(res, entityId);
         } else if (url.startsWith('/auth/token')) {
           void handleTokenRequest(req, res);
         } else if (url === '/api/local/entities') {

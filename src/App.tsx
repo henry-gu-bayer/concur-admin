@@ -18,7 +18,7 @@ function Workspaces({ active, entityId }: { active: CategoryDescriptor | undefin
 
   return visited.map((category) => {
     const visible = category === active;
-    const splitPane = ['locations', 'localities', 'users', 'forms', 'configuration-export', 'sae-check'].includes(category.id);
+    const splitPane = ['locations', 'localities', 'users', 'forms', 'expense-config', 'sae-check'].includes(category.id);
     return (
       <WorkspaceVisible.Provider key={category.id} value={visible}>
         <div hidden={!visible} className={visible ? `flex min-h-0 flex-1 flex-col overflow-auto px-5 py-5 sm:px-7 ${splitPane ? 'xl:overflow-hidden' : ''}` : 'hidden'}>

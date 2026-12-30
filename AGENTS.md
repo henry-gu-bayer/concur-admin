@@ -129,6 +129,12 @@ select the entity (default: first configured). Endpoints:
   `forms`, `localities/countries`, `locations`, `api-logs`, plus `…/refresh` variants that re-fetch
   from Concur. These persist JSON snapshots under `data/<entityId>/` so the UI browses local data
   and only hits Concur on explicit refresh.
+- `GET/POST /api/local/settings` — the operator's retrieval parameters (`lookbackDays`,
+  `maxReports`, `maxRequests`, `candidateCountry`, `scanReports`, `listItems`), stored at
+  `data/<entityId>/settings.json` (`server/settings.ts`). GET reads, POST replaces; both are
+  same-origin under `localRoutePolicy`. Values are normalised on read and write, so an
+  out-of-range number falls back to the default rather than being stored. Configuration export
+  reads these as a run's defaults; the Settings category edits them.
 - `/api/local/ai/…` — AI features backed by myGenAssist (MGA), see `server/concurAi.ts`.
   `GET status` reports whether MGA is configured (never the token); `POST receipt-check`
   (`{ reportId, expenseId }`) compares a stored receipt image with its expense. Prompts are built
@@ -206,12 +212,16 @@ Key modules:
 - `src/registry/categories.tsx` — **the single extension point.** Adding a Concur configuration
   feature = appending one `CategoryDescriptor` here (navigation metadata plus its `render`
   function). The sidebar and main stage consume it without an `App.tsx` routing branch.
-- `src/components/` — one view per category (`ListsView`, `FormsView`, `ExpenseGroupsView`,
-  `LocalitiesView`, `LocationsView`, `ReportsView`, `ReportBatchView`, `UsersView`, `ApiLogsView`) plus shared
-  shared framework pieces (`CountryRegionPicker`, `ListItemsTree`, async states, virtual tables, …) and a small
-  shadcn-style `ui/` kit (`Badge`, `Button`, `Input`, `Modal`, `Tabs`, `Resizable`). Icons are a
-  vendored Phosphor subset in `ui/icons.tsx` (no icon package — the corporate proxy blocks them); add
-  new icons there by copying their SVG paths from phosphoricons.com.
+- `src/components/` — one view per category (`ListsView`, `FormsView`, `ExpenseConfigView`,
+  `LocalitiesView`, `LocationsView`, `ReportsView`, `ReportBatchView`, `UsersView`, `ApiLogsView`,
+  `SettingsView`) plus shared framework pieces (`CountryRegionPicker`, `ListItemsTree`, async
+  states, virtual tables, …) and a small shadcn-style `ui/` kit (`Badge`, `Button`, `Input`,
+  `Modal`, `Tabs`, `Resizable`). Icons are a vendored Phosphor subset in `ui/icons.tsx` (no icon
+  package — the corporate proxy blocks them); add new icons there by copying their SVG paths from
+  phosphoricons.com.
+  `ExpenseConfigView` is the expense-group workspace: it hosts `ConfigurationExportView` (the
+  group's retrieval, relationships, coverage and JSON export) with `UserConfigurationPanel` as a
+  secondary tab. The retrieval scope it used to edit inline now lives in `SettingsView`.
 - `src/api/` — per-domain API clients. All Concur calls go through `concurFetch`/`concurGet`
   (`src/api/concurFetch.ts`), which awaits a valid token and adds the entity header.
 - `src/auth/` — token store with countdown/auto-refresh (`getValidToken`, `useAccessToken`).

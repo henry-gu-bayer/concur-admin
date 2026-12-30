@@ -5,8 +5,10 @@ import { relationshipsOf } from './configurationRelationshipsModel';
 import { ConfigurationExportView } from './ConfigurationExportView';
 import type { ConfigExportView, ConfigObject, ConfigObjectType } from '../configurationExportTypes';
 
-const { getExportGroups, getExportRuns, getExportRun, downloadConfiguration } = vi.hoisted(() => ({ getExportGroups: vi.fn(), getExportRuns: vi.fn(), getExportRun: vi.fn(), downloadConfiguration: vi.fn() }));
+const { getExportGroups, getExportRuns, getExportRun, downloadConfiguration, getRetrievalSettings } = vi.hoisted(() => ({ getExportGroups: vi.fn(), getExportRuns: vi.fn(), getExportRun: vi.fn(), downloadConfiguration: vi.fn(), getRetrievalSettings: vi.fn() }));
 vi.mock('../api/configurationExportApi', () => ({ getExportGroups, getExportRuns, getExportRun, downloadConfiguration, changeExportRun: vi.fn(), startExportRun: vi.fn(), getExportListItems: vi.fn(async () => ({ items: [], total: 0 })) }));
+// The retrieval scope lives on the Settings page now; the export reads it as a default.
+vi.mock('../api/settingsApi', () => ({ getRetrievalSettings, saveRetrievalSettings: vi.fn() }));
 const object = (key: string, type: ConfigObjectType, name: string): ConfigObject => ({ key, type, name, sourceIds: { v4: key }, definition: {}, observations: [], status: 'resolved' });
 const run: ConfigExportView = {
   id: 'run', entityId: 'us-uat', groupId: 'g', groupName: 'Bayer Austria', state: 'finished', startedAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:01:00Z', revision: 3,
@@ -23,6 +25,7 @@ beforeEach(() => {
   getExportRuns.mockResolvedValue({ runs: [run] });
   getExportRun.mockResolvedValue(run);
   downloadConfiguration.mockResolvedValue(new Blob(['{}'], { type: 'application/json' }));
+  getRetrievalSettings.mockResolvedValue({ lookbackDays: 90, maxReports: 100, maxRequests: 10_000, candidateCountry: 'AT', scanReports: true, listItems: false });
   // jsdom implements neither method; the download path needs both to run.
   if (typeof URL.createObjectURL !== 'function') {
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: () => 'blob:mock-configuration' });
@@ -33,15 +36,18 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe('Configuration Export workspace', () => {
-  it('offers a report country and modification window for new runs without user filters', async () => {
+  it('states the scope a run would use, reading it from the saved settings', async () => {
+    // The controls moved to the Settings page; this line keeps the scope visible
+    // so the operator does not have to open Settings to check what a run does.
     getExportRuns.mockResolvedValue({ runs: [] });
+    getRetrievalSettings.mockResolvedValue({ lookbackDays: 30, maxReports: 50, maxRequests: 2_000, candidateCountry: 'DE', scanReports: true, listItems: true });
     render(<ConfigurationExportView entityId="us-uat" />);
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Expense group' }), 'g');
-    await userEvent.click(screen.getByText('Retrieval options'));
-    expect(screen.getByLabelText('Report country (ISO code)')).toHaveValue('AT');
-    expect(screen.getByLabelText('Modified within (days)')).toHaveValue(90);
-    expect(screen.getByLabelText('Search approved reports')).toBeChecked();
-    expect(screen.queryByText(/Maximum users/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Approved reports · DE · modified within 30 days/)).toBeInTheDocument();
+    expect(screen.getByText(/up to 50 reports and 2,000 requests/)).toBeInTheDocument();
+    expect(screen.getByText(/including list items/)).toBeInTheDocument();
+    // The old inline disclosure is gone.
+    expect(screen.queryByText('Retrieval options')).not.toBeInTheDocument();
   });
   it('sorts groups and shows live name and ID matches without changing the selected group until chosen', async () => {
     const user = userEvent.setup();

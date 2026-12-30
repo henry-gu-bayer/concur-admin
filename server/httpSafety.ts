@@ -78,6 +78,9 @@ export function localRoutePolicy(rawUrl: string): RoutePolicy | null {
     return isMutation ? { methods: ['POST'], sameOrigin: true } : { methods: ['GET'] };
   }
   if (pathname === '/auth/token' || pathname.startsWith('/api/local/')) {
+    // Settings are read with GET and replaced with POST on the same path, so
+    // the policy has to allow both; the POST is still same-origin guarded.
+    if (pathname === '/api/local/settings') return { methods: ['GET', 'POST'], sameOrigin: true };
     const isMutation = pathname.endsWith('/refresh')
       || pathname.endsWith('/profile-refresh')
       || pathname.endsWith('/resume')

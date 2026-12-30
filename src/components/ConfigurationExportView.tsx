@@ -1,11 +1,12 @@
 import { FormFieldsTable, fieldLabel, formLabel, formStatusLabel } from './ConfigurationFormFields';
 import { ConfigurationRelationships } from './ConfigurationRelationships';
 import countries from '../data/countries.json';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { changeExportRun, downloadConfiguration, getExportGroups, getExportListItems, getExportRun, getExportRuns, startExportRun } from '../api/configurationExportApi';
 import type { ConfigExportOptions, ConfigExportView, ConfigExportSummary, ConfigGroupChoice, ConfigListItemsPage, ConfigObject, ConfigObjectType, ConfigStatus } from '../configurationExportTypes';
 import { WorkspaceVisible } from '../state/workspaceVisibility';
-import { subscribeViewNavigation, takeConfigurationGroup } from '../state/viewNavigation';
+import { navigateToCategory, subscribeViewNavigation, takeConfigurationGroup } from '../state/viewNavigation';
+import { getRetrievalSettings } from '../api/settingsApi';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { Input, Select } from './ui/Input';
@@ -19,6 +20,11 @@ const LABELS: Record<string, string> = { groupPolicy: 'Policy', groupPaymentType
 const running = (run: ConfigExportSummary | null) => !!run && ['running', 'pausing', 'cancelling'].includes(run.state);
 const statusTone = (status: ConfigStatus) => status === 'resolved' ? 'success' : status === 'conflict' ? 'destructive' : status === 'legacy' ? 'muted' : 'warning';
 const pretty = (value: unknown) => value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+/**
+ * Fallback until the saved settings arrive. The retrieval scope itself lives on
+ * the Settings page now; this only seeds the first render so the toolbar does
+ * not flash empty values.
+ */
 const initialOptions: Omit<ConfigExportOptions, 'groupId'> = { lookbackDays: 90, maxReports: 100, maxRequests: 10000, candidateCountry: '', scanReports: true, listItems: false, refresh: false, reportIds: [] };
 const TABS = [{ id: 'relationships', label: 'Relationships' }, { id: 'inventory', label: 'Inventory' }, { id: 'coverage', label: 'Coverage' }, { id: 'activity', label: 'Activity' }];
 
@@ -105,19 +111,46 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
   // success needs a line that names what was written.
   const [exportError, setExportError] = useState(''); const [exported, setExported] = useState<{ fileName: string; revision: number; listItems: boolean; evidence: boolean } | null>(null);
   const [selectedRun, setSelectedRun] = useState('');
-  const optionsPanel = useRef<HTMLDetailsElement>(null);
-  const budgetInput = useRef<HTMLInputElement>(null);
   const countryHint = useMemo(() => {
     const name = groups.find(group => group.id === groupId)?.name.toLowerCase() ?? '';
     return [...countries].sort((a, b) => b.name.length - a.name.length).find(country => name.endsWith(` ${country.name.toLowerCase()}`) || name === country.name.toLowerCase())?.code ?? '';
   }, [groups, groupId]);
-  useEffect(() => { setOptions(previous => ({ ...previous, candidateCountry: countryHint })); }, [countryHint, groupId]);
+  useEffect(() => {
+    // The retrieval scope is saved on the Settings page; this loads it as the
+    // run's default so the toolbar reflects what a retrieval would actually use.
+    let cancelled = false;
+    void getRetrievalSettings()
+      .then(settings => {
+        if (cancelled) return;
+        setOptions(previous => ({
+          ...previous,
+          lookbackDays: settings.lookbackDays,
+          maxReports: settings.maxReports,
+          maxRequests: settings.maxRequests,
+          scanReports: settings.scanReports,
+          listItems: settings.listItems,
+          candidateCountry: settings.candidateCountry || previous.candidateCountry,
+        }));
+      })
+      .catch(() => { /* Keep the fallback defaults; a run is still possible. */ });
+    return () => { cancelled = true; };
+  }, [entityId]);
+  useEffect(() => {
+    // A country saved in Settings is a deliberate choice and outranks the guess
+    // taken from the group name; the hint only fills a blank.
+    setOptions(previous => previous.candidateCountry
+      ? previous
+      : { ...previous, candidateCountry: countryHint });
+  }, [countryHint, groupId]);
   const refreshIndex = useCallback(async (refresh = false) => { const [groupData, runData] = await Promise.all([getExportGroups(entityId, refresh), getExportRuns(entityId)]); setGroups(groupData.groups); setRuns(runData.runs); }, [entityId]);
   useEffect(() => { let cancelled = false; setLoading(true); refreshIndex().catch(err => { if (!cancelled) setError(err.message); }).finally(() => { if (!cancelled) setLoading(false); }); return () => { cancelled = true; }; }, [refreshIndex]);
   useEffect(() => { if (!visible) return; const claim = () => { const id = takeConfigurationGroup(entityId); if (id) { setGroupSearch(''); setGroupId(id); setSelectedRun(''); setRun(null); setSelected(''); } }; claim(); return subscribeViewNavigation(claim); }, [entityId, visible]);
   useEffect(() => {
     const id = runs.find(item => item.id === selectedRun && item.groupId === groupId)?.id ?? runs.find(item => item.groupId === groupId)?.id;
     if (!id) { setRun(null); return; }
+    // Nothing polls while the workspace is off-screen: an idle tab that keeps
+    // asking for a run would spend requests for a view nobody is reading.
+    if (!visible) return;
     let disposed = false;
     const read = () => getExportRun(entityId, id).then(data => { if (!disposed) { setRun(current => current?.id === data.id && current.revision === data.revision && current.state === data.state ? current : data); setSelected(current => data.objects.some(item => item.key === current) ? current : data.objects.find(item => item.type === 'expenseGroup')?.key ?? ''); } }).catch(err => { if (!disposed) setError(err.message); });
     void read(); const timer = window.setInterval(() => { if (visible) void read(); }, 2000);
@@ -198,30 +231,17 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
         </Select>
       </div>
       <Button variant="outline" size="md" loading={busy} title="Retrieve expense groups" aria-label="Retrieve expense groups" onClick={reloadGroups}><ArrowClockwiseIcon size={18}/></Button><Button disabled={!groupId || running(run)} loading={busy} onClick={() => retrieve(!!run)}>{run ? 'Refresh from API' : 'Retrieve configuration'}</Button><Button variant="outline" disabled={!run || running(run)} onClick={() => { setExportItems(run?.options.listItems ?? true); setExportError(''); setExportOpen(true); }}><DownloadSimpleIcon size={16}/>Export JSON</Button></div>
-      <details ref={optionsPanel} className="text-xs">
-        <summary className="cursor-pointer font-medium text-muted-foreground">Retrieval options</summary>
-        <p className="mt-2 text-muted-foreground">New runs search approved reports by expense group and expense type. The newest matches are checked first. Form fields and their list names are always retrieved; Include all List Items adds each list's items too, which can be very large.</p>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {([['lookbackDays', 'Modified within (days)'], ['maxReports', 'Maximum reports'], ['maxRequests', 'API request budget']] as const).map(([key, label]) =>
-            <label key={key} className="space-y-1"><span className="block">{label}</span>
-              <Input ref={key === 'maxRequests' ? budgetInput : undefined} type="number" min={1} max={{ lookbackDays: 3650, maxReports: 5000, maxRequests: 1000000 }[key]} value={options[key]} onChange={event => setOptions(previous => ({ ...previous, [key]: Number(event.target.value) }))}/>
-            </label>)}
-          <label className="space-y-1"><span className="block">Report country (ISO code)</span>
-            <Input value={options.candidateCountry} maxLength={2} onChange={event => setOptions(previous => ({ ...previous, candidateCountry: event.target.value.toUpperCase() }))} placeholder="All countries"/>
-          </label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={options.scanReports} onChange={event => setOptions(previous => ({ ...previous, scanReports: event.target.checked }))}/>Search approved reports</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={options.listItems} onChange={event => setOptions(previous => ({ ...previous, listItems: event.target.checked }))}/>Include all List Items</label>
-          <label className="space-y-1"><span className="block">Known Report IDs (optional)</span>
-            <Input value={options.reportIds.join(', ')} placeholder="ID, ID…" onChange={event => setOptions(previous => ({ ...previous, reportIds: event.target.value.split(',').map(id => id.trim()) }))}/>
-          </label>
-        </div>
-        <p className="mt-2 text-muted-foreground">Known Report IDs are checked separately. Refresh from API starts a new run. Resume keeps the saved filters and accepts higher limits.</p>
-      </details>
-      {!!groupId && !run && options.scanReports && <p className="text-xs text-muted-foreground">Approved reports · {options.candidateCountry || 'All countries'} · Modified within {options.lookbackDays} days</p>}
+      {/* The scope is saved on the Settings page; this line states what a run
+          would use so the operator does not have to open Settings to check. */}
+      <p className="text-xs text-muted-foreground">
+        {options.scanReports
+          ? `Approved reports · ${options.candidateCountry || 'All countries'} · modified within ${options.lookbackDays} days · up to ${options.maxReports} reports and ${options.maxRequests.toLocaleString('en-US')} requests${options.listItems ? ' · including list items' : ''}.`
+          : `Report search off; only known report IDs are checked${options.listItems ? ', including list items' : ''}.`}
+      </p>
       {run && <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs"><Badge tone={running(run) ? 'primary' : run.state === 'finished' ? 'success' : 'warning'} dot>{run.state}</Badge>{running(run) && <CircleNotchIcon size={15} className="animate-spin text-primary"/>}<span className="font-medium">{run.stage}</span><span className="text-muted-foreground">· {run.assignmentsObserved}/{run.assignmentsExpected} observed · {run.assignmentsEnriched} with metadata · {run.listsResolved}/{run.listsKnown} lists · {run.requests}/{run.options.maxRequests} requests</span><div className="ml-auto flex flex-wrap items-center gap-2">{matches.length > 1 && <Select aria-label="Saved run" className="h-8 max-w-[14rem]" value={run.id} onChange={event => setSelectedRun(event.target.value)}>{matches.map(item => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString()} · {item.id === run.id ? run.state : item.state}</option>)}</Select>}{running(run) ? <><Button size="sm" variant="outline" disabled={run.state !== 'running' || busy} onClick={() => action('pause')}>Pause</Button><Button size="sm" variant="outline" disabled={busy || run.state === 'cancelling'} onClick={() => action('cancel')}>Cancel</Button></> : <><Button size="sm" variant="outline" loading={busy} disabled={budgetNeedsIncrease} onClick={() => action('resume')}>{run.state === 'finished' ? 'Scan remaining' : 'Resume'}</Button>{run.gaps.some(gap => gap.retryable) && <Button size="sm" variant="outline" disabled={busy || budgetNeedsIncrease} onClick={() => action('retry')}>Retry failed</Button>}</>}</div></div>}
       {budgetPaused && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <p>API request limit reached. Increase the budget to resume from saved results.</p>
-        <Button variant="outline" size="sm" onClick={() => { if (optionsPanel.current) optionsPanel.current.open = true; budgetInput.current?.focus(); }}>Edit request budget</Button>
+        <p>API request limit reached. Raise the budget in Settings, then resume.</p>
+        <Button variant="outline" size="sm" onClick={() => navigateToCategory('settings')}>Open Settings</Button>
       </div>}
       {run?.state === 'paused' && !budgetPaused && <p role="status" className="text-xs text-muted-foreground">Run paused. Select Resume to continue from the saved checkpoint.</p>}
       {exported && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-success/30 bg-success/5 px-2 py-1.5 text-xs text-foreground">
