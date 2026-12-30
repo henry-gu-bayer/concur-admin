@@ -132,9 +132,24 @@ export function addGroupCatalogue(graph: ConfigGraph, groupId: string, name: str
         && records(collection).filter(row => same(identity(row, nameKeys), label)).length === 1 ? sameName : undefined;
       const key = existing?.key ?? candidate?.key ?? objectKey(type, version, id);
       const obj = addObject(graph, type, key, label, { [version]: id }, item, source);
+      // v4 is the authority for a group-level object: it is the newer API, its
+      // definition is what a recreated configuration would use, and the v3 ID is
+      // only a cross-reference for someone working in the older API. A name-based
+      // v3↔v4 mapping is therefore a note on a complete object, not a defect in
+      // it — only a v3-only object stays partial, because nothing newer exists.
       if (candidate || obj.definition.versionMapping === 'candidate') {
-        obj.definition.versionMapping = 'candidate'; obj.status = 'partial';
-        addGap(graph, `mapping:${key}`, 'Group configuration', `Cross-version ID mapping for ${label} is a unique name match in the verified group; confirmation is pending`, false, key);
+        obj.definition.versionMapping = 'candidate';
+        // v3 arrives first, so a candidate stays partial until v4 confirms it.
+        // When the v4 catalogue lands on the same key the object is complete: the
+        // mapping is still only a name match, but the definition no longer rests
+        // on it, so it is a cross-reference rather than a defect.
+        if (obj.sourceIds.v4) {
+          obj.status = 'resolved';
+          delete graph.gaps[`mapping:${key}`];
+        } else {
+          obj.status = 'partial';
+          addGap(graph, `mapping:${key}`, 'Group configuration', `Cross-version ID mapping for ${label} is a unique name match in the verified group; confirmation is pending`, false, key);
+        }
       } else if (sameName) addGap(graph, `mapping:${key}`, 'Group configuration', `Ambiguous cross-version ID mapping for ${label}`, false, key);
       addEdge(graph, groupKey, key, link, source);
       if (type !== 'policy') continue;

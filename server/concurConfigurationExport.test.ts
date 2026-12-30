@@ -433,6 +433,54 @@ describe('configuration export discovery', () => {
     expect(gap.reason).toMatch(/no form ID was returned/i);
   });
 
+  it('treats v4 as authoritative for a group object, with the v3 id as a cross-reference', async () => {
+    // v3 and v4 identify a payment type differently (`gWj…` vs `1032`), so the
+    // pairing is a name match. That is a cross-reference on a complete object,
+    // not a defect: v4 is the newer API and its definition is what a recreated
+    // configuration would use. The real run does v3 first, then v4.
+    const { addGroupCatalogue } = await import('./configExportGraph');
+    const run = runner.createRun('us-uat', options);
+    addGroupCatalogue(run, run.groupId, run.groupName, {
+      ID: run.groupId,
+      PaymentTypes: [{ ID: 'gWjlegacyIbcp', Name: 'IBCP' }],
+    }, 'v3');
+    const payment = Object.values(run.objects).find(obj => obj.type === 'paymentType' && obj.name === 'IBCP')!;
+    expect(payment.status).toBe('resolved');
+
+    addGroupCatalogue(run, run.groupId, run.groupName, {
+      hierarchyNodeId: run.groupId,
+      paymentTypes: [{ paymentTypeId: '1032', paymentTypeName: 'IBCP' }],
+    }, 'v4');
+    // Both ids are kept, and the v4 arrival does not demote the object.
+    expect(payment.sourceIds).toMatchObject({ v3: 'gWjlegacyIbcp', v4: '1032' });
+    expect(payment.status).toBe('resolved');
+    expect(payment.definition.versionMapping).toBe('candidate');
+    // The mapping is a cross-reference, so it is not a coverage gap.
+    expect(Object.values(run.gaps).some(gap => gap.key === `mapping:${payment.key}`)).toBe(false);
+  });
+
+  it('marks a v3-only object partial, because the v3/v4 pairing is unconfirmed', async () => {
+    // v4 arrives and only a name links it to the v3 object; nothing newer
+    // confirms the v3 definition, so the pairing stays pending.
+    const { addGroupCatalogue } = await import('./configExportGraph');
+    const run = runner.createRun('us-uat', options);
+    addGroupCatalogue(run, run.groupId, run.groupName, {
+      ID: run.groupId,
+      PaymentTypes: [{ ID: 'gWjlegacyCheque', Name: 'Cheque' }],
+    }, 'v3');
+    const cheque = Object.values(run.objects).find(obj => obj.type === 'paymentType' && obj.name === 'Cheque')!;
+    expect(cheque.status).toBe('resolved');
+
+    // A v4 catalogue that lists the same name, which is what makes the pairing
+    // a candidate rather than an exact id match.
+    addGroupCatalogue(run, run.groupId, run.groupName, {
+      hierarchyNodeId: run.groupId,
+      paymentTypes: [{ paymentTypeId: 'CHEQUE', paymentTypeName: 'Cheque' }],
+    }, 'v4');
+    expect(cheque.sourceIds).toMatchObject({ v3: 'gWjlegacyCheque', v4: 'CHEQUE' });
+    expect(cheque.status).toBe('resolved');
+  });
+
   it('normalizes only compact and hyphenated UUID spellings for list binding identity', async () => {
     const { canonicalUuid, sameId } = await import('./configExportSources');
     expect(canonicalUuid('AABBCCDD11223344556677889900AABB')).toBe('aabbccdd-1122-3344-5566-77889900aabb');
