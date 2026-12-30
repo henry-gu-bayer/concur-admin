@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration export viewer</title>
+<style>
+/*
+ * Viewer styles, inlined into the single-file bundle.
+ *
+ * Kept deliberately close to the app's palette so a screenshot of the viewer and
+ * a screenshot of the workspace read as the same product. Values are literal
+ * rather than CSS variables because this file ships outside the app's theme.
+ */
+
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --ink: #14171c;
+  --muted: #6b7280;
+  --line: #e3e6eb;
+  --action: #1d4ed8;
+  --primary: #1d4ed8;
+  --success: #15803d;
+  --warning: #b45309;
+  --destructive: #b91c1c;
+  --selected: #eef2ff;
+  --radius: 8px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+#viewer { min-height: 100vh; padding: 20px; }
+
+h1 { font-size: 20px; margin: 0 0 6px; }
+h3 { font-size: 14px; margin: 0 0 8px; }
+h4 { font-size: 12px; margin: 0 0 6px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.tiny { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.grow { flex: 1; min-width: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ── Landing ─────────────────────────────────────────────── */
+
+.landing { max-width: 720px; margin: 8vh auto 0; text-align: center; }
+
+.drop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; margin: 24px 0 0; padding: 48px 24px;
+  border: 2px dashed var(--line); border-radius: 12px; background: var(--card);
+  cursor: pointer; transition: border-color .15s, background .15s;
+}
+.drop:hover, .drop.over { border-color: var(--primary); background: var(--selected); }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.drop-title { font-weight: 600; }
+
+/* ── Workspace shell ─────────────────────────────────────── */
+
+.workspace { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 40px); }
+
+.bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.title { margin: 0; font-weight: 600; }
+
+.search {
+  width: 220px; padding: 6px 10px; font: inherit; color: inherit;
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+}
+.search:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tabs.sub { margin-bottom: 4px; }
+
+.tab {
+  padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 500;
+  color: var(--muted); background: transparent; border: 1px solid transparent;
+  border-radius: 6px; cursor: pointer;
+}
+.tab:hover { color: var(--ink); background: rgba(0, 0, 0, .04); }
+.tab.active { color: #fff; background: var(--primary); border-color: var(--primary); }
+.tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.ghost {
+  padding: 6px 12px; font: inherit; font-size: 12px; color: var(--action);
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.ghost:hover { background: var(--selected); }
+
+/* ── Split ───────────────────────────────────────────────── */
+
+.split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 12px; flex: 1; min-height: 0; }
+
+.pane { min-height: 0; overflow: auto; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.pane.detail { overflow: auto; }
+
+@media (max-width: 1100px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .workspace { height: auto; }
+  .pane { max-height: 60vh; }
+}
+
+/* ── Tables ──────────────────────────────────────────────── */
+
+.grid { width: 100%; border-collapse: collapse; font-size: 12px; }
+.grid th {
+  position: sticky; top: 0; z-index: 1;
+  padding: 8px 10px; text-align: left; font-weight: 500;
+  color: var(--muted); background: #f3f4f6; border-bottom: 1px solid var(--line);
+}
+.grid td { padding: 8px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.grid tbody tr:hover { background: rgba(0, 0, 0, .02); }
+.grid tbody tr.selected { background: var(--selected); }
+.grid.nested { margin-top: 2px; }
+.grid.expanded td { background: rgba(0, 0, 0, .03); }
+.grid.fields { min-width: 720px; }
+.table-scroll { overflow: auto; max-height: 52vh; border: 1px solid var(--line); border-radius: 6px; }
+
+.link {
+  padding: 0; font: inherit; color: var(--action); text-align: left;
+  background: none; border: 0; cursor: pointer;
+}
+.link:hover { text-decoration: underline; }
+.link:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.caret { font-family: var(--mono); color: var(--muted); }
+.caret-spacer { display: inline-block; width: 1em; }
+
+.badge {
+  display: inline-block; padding: 1px 7px; font-size: 11px; font-weight: 600;
+  border: 1px solid var(--line); border-radius: 999px; background: #f3f4f6; color: var(--muted);
+}
+.badge.resolved { color: var(--success); border-color: rgba(21, 128, 61, .3); background: rgba(21, 128, 61, .08); }
+.badge.partial, .badge.unresolved { color: var(--warning); border-color: rgba(180, 83, 9, .3); background: rgba(180, 83, 9, .08); }
+.badge.conflict { color: var(--destructive); border-color: rgba(185, 28, 28, .3); background: rgba(185, 28, 28, .08); }
+.badge.legacy { color: var(--muted); }
+
+/* ── Tree ────────────────────────────────────────────────── */
+
+.tree { font-size: 13px; }
+.tree-node { position: relative; }
+.tree-row {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 6px 3px calc(var(--depth) * 16px);
+  border-radius: 4px;
+}
+.tree-row:hover { background: rgba(0, 0, 0, .03); }
+.tree-row.selected { background: var(--selected); }
+.tree-children { position: relative; }
+/* A vertical rule per level, drawn behind the rows, is what makes the nesting
+   readable without an SVG canvas or a layout library. */
+.tree-children::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0;
+  border-left: 1px solid var(--line);
+}
+
+/* ── Detail ──────────────────────────────────────────────── */
+
+.detail-head { display: flex; flex-direction: column; gap: 4px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.detail-head h3 { margin: 0; font-size: 16px; }
+
+.stack { display: flex; flex-direction: column; gap: 12px; }
+
+.related {
+  display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px;
+  font: inherit; font-size: 12px; text-align: left; color: inherit;
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.related:hover { background: var(--selected); border-color: var(--primary); }
+
+.fields-list { display: grid; grid-template-columns: minmax(90px, 34%) 1fr; gap: 4px 12px; margin: 0; }
+.fields-list dt { min-width: 0; overflow-wrap: anywhere; }
+.fields-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.definition { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-top: 10px; }
+.definition summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); }
+.definition .fields-list { margin-top: 8px; }
+
+/* ── Coverage ────────────────────────────────────────────── */
+
+.counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.counter { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: #f9fafb; border: 1px solid var(--line); border-radius: 6px; }
+.counter-value { font-size: 15px; font-weight: 600; }
+
+.note { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--warning); background: rgba(180, 83, 9, .06); border: 1px solid rgba(180, 83, 9, .3); border-radius: 6px; }
+
+.empty { padding: 24px 8px; text-align: center; color: var(--muted); }
+
+.error {
+  margin-bottom: 12px; padding: 10px 12px; font-size: 13px;
+  color: var(--destructive); background: rgba(185, 28, 28, .06);
+  border: 1px solid rgba(185, 28, 28, .3); border-radius: var(--radius);
+}
+
+</style>
+</head>
+<body>
+<div id="viewer"></div>
+<script>
+"use strict";var ConcurExportViewer=(()=>{var T=Object.defineProperty;var H=Object.getOwnPropertyDescriptor;var $=Object.getOwnPropertyNames;var I=Object.prototype.hasOwnProperty;var D=(t,o,n)=>o in t?T(t,o,{enumerable:!0,configurable:!0,writable:!0,value:n}):t[o]=n;var G=(t,o)=>{for(var n in o)T(t,n,{get:o[n],enumerable:!0})},B=(t,o,n,r)=>{if(o&&typeof o=="object"||typeof o=="function")for(let i of $(o))!I.call(t,i)&&i!==n&&T(t,i,{get:()=>o[i],enumerable:!(r=H(o,i))||r.enumerable});return t};var V=t=>B(T({},"__esModule",{value:!0}),t);var x=(t,o,n)=>D(t,typeof o!="symbol"?o+"":o,n);var le={};G(le,{mount:()=>pe});function F(t){let o=t.definition.fieldSequence??t.definition.Sequence??t.definition.sequence;if(o==null||o==="")return null;let n=Number(o);return Number.isFinite(n)?n:null}function K(t){let o=t.definition.defaultValue;if(o==null||o==="")return null;if(typeof o!="object"||Array.isArray(o))return String(o);let n=o;if(n.isValid===!1)return null;let r=n.value??n.code;return r==null||r===""?null:String(r)}function S(t){let o=t.map(i=>({field:i,sequence:F(i)})).filter(i=>i.sequence!==null),n=i=>i.observations.some(s=>s.source.includes("v4")),r=new Map;for(let{field:i,sequence:s}of o){let p=r.get(s)??[];p.push(i),r.set(s,p)}return[...r.entries()].sort((i,s)=>i[0]-s[0]).map(([,i])=>{if(i.length===1)return i[0];let s=i.find(n)??[...i].sort((c,a)=>c.name.localeCompare(a.name))[0],p=i.filter(c=>c!==s&&!n(c)).map(c=>c.definition.Label??c.definition.label).find(Boolean);return!p||s.definition.Label?s:{...s,definition:{...s.definition,Label:p}}})}var q={expenseGroup:"Expense group",policy:"Policy",expenseType:"Expense type",paymentType:"Payment type",attendeeType:"Attendee type",form:"Form",formField:"Form field",list:"List",listItem:"List item"},R={groupPolicy:"Policy",groupPaymentType:"Payment type",groupAttendeeType:"Attendee type",policyExpenseType:"Expense type",policyReportForm:"Report header form",expenseTypeEntryForm:"Expense entry form",formField:"Form field",fieldList:"List binding",connectedFieldParent:"Connected field"};function e(t,o,n){let r=document.createElement(t);return o&&(r.className=o),n!==void 0&&(r.textContent=n),r}var h=t=>t==null||t===""?"\u2014":typeof t=="object"?JSON.stringify(t):String(t);function J(t){return t.definition.formType==="reportHeader"?"Report Header Form":"Expense Entry Form"}function W(t){let o=t.definition.fieldName??t.definition.Label??t.definition.label;if(o&&o!=="<Unnamed>")return String(o);let n=t.sourceIds.fieldId??t.definition.fieldId??t.definition.Id;return n?`${String(n)} (not enabled)`:"Unnamed field"}function N(t){return t===!0||t==="Y"||t==="true"?"Yes":t===!1||t==="N"||t==="false"?"No":"\u2014"}var P=class{constructor(o){this.pkg=o;x(this,"objects",new Map);x(this,"root");x(this,"byType",new Map);x(this,"outgoing",new Map);x(this,"incoming",new Map);for(let n of o.objects)this.objects.set(n.key,n);for(let n of o.relationships)this.objects.has(n.to)&&((this.outgoing.get(n.from)??this.outgoing.set(n.from,[]).get(n.from)).push(n),(this.incoming.get(n.to)??this.incoming.set(n.to,[]).get(n.to)).push(n));this.root=o.objects.find(n=>n.type==="expenseGroup");for(let n of o.objects){let r=this.byType.get(n.type)??[];r.push(n),this.byType.set(n.type,r)}}children(o,n){return(this.outgoing.get(o)??[]).filter(r=>!n||r.type===n).map(r=>this.objects.get(r.to)).filter(r=>!!r)}edgesFrom(o){return this.outgoing.get(o)??[]}edgesTo(o){return this.incoming.get(o)??[]}fields(o){return this.children(o,"formField")}lists(o){return this.children(o,"fieldList")}sorted(o){return[...o].sort((n,r)=>n.name.localeCompare(r.name,"en",{numeric:!0}))}groups(){return this.sorted(this.byType.get("expenseGroup")??[])}policies(){return this.sorted(this.children(this.root?.key??"","groupPolicy"))}payments(){return this.sorted(this.children(this.root?.key??"","groupPaymentType"))}attendees(){return this.sorted(this.children(this.root?.key??"","groupAttendeeType"))}allLists(){return this.sorted(this.byType.get("list")??[])}};function U(t){let o;try{o=JSON.parse(t)}catch{throw new Error("That file is not valid JSON.")}let n=o;if(!n||typeof n!="object")throw new Error("The file does not contain a JSON object.");if(!Array.isArray(n.objects))throw new Error('This is not a configuration export: it has no "objects" array.');if(!Array.isArray(n.relationships))throw new Error('This is not a configuration export: it has no "relationships" array.');if(!n.coverage||typeof n.coverage!="object")throw new Error('This is not a configuration export: it has no "coverage" section.');return n}function C(t,o,n){t.replaceChildren(),t.append(o.model?z(o,n):Y(n))}function Y(t){let o=e("section","landing");o.append(e("h1",void 0,"Configuration export viewer")),o.append(e("p","muted",'Open a package produced by "Export JSON" in Expense Group Configuration. The file is read in this page and never uploaded.'));let n=e("label","drop"),r=e("input");return r.type="file",r.accept=".json,application/json",r.addEventListener("change",()=>{let i=r.files?.[0];i&&M(i,t)}),n.append(r),n.append(e("span","drop-title","Choose a .json package")),n.append(e("span","muted","or drop one here")),n.addEventListener("dragover",i=>{i.preventDefault(),n.classList.add("over")}),n.addEventListener("dragleave",()=>n.classList.remove("over")),n.addEventListener("drop",i=>{i.preventDefault(),n.classList.remove("over");let s=i.dataTransfer?.files?.[0];s&&M(s,t)}),o.append(n),o}var w=null;async function M(t,o){w?.querySelector(".error")?.remove();try{let n=await t.text(),r=U(n),i=new P(r);o({model:i,fileName:t.name,selectedKey:i.root?.key??null,open:new Set(i.root?[i.root.key]:[])})}catch(n){if(!w)return;let r=e("div","error",n instanceof Error?n.message:String(n));r.setAttribute("role","alert"),w.prepend(r)}}function z(t,o){let n=t.model,r=e("div","workspace");r.append(_(t,o));let i=e("nav","tabs");i.setAttribute("aria-label","Views");for(let[c,a]of[["relationships","Relationships"],["tree","Tree"],["coverage","Coverage"]]){let d=e("button",t.tab===c?"tab active":"tab",a);d.type="button",d.setAttribute("aria-pressed",String(t.tab===c)),d.addEventListener("click",()=>o({tab:c})),i.append(d)}r.append(i);let s=e("div","split"),p=e("div","pane main");return t.tab==="relationships"?p.append(X(t,o)):t.tab==="tree"?p.append(ne(t,o)):p.append(re(t,o)),s.append(p),s.append(ie(t,o)),r.append(s),r}function _(t,o){let n=t.model.pkg,r=e("header","bar"),i=e("div","grow");i.append(e("p","title",t.model.root?.name??"Unknown group")),i.append(e("p","muted small",`${t.fileName} \xB7 revision ${n.collection.revision} \xB7 retrieved ${new Date(n.collection.retrievedAt).toLocaleString()}`)),r.append(i);let s=e("input","search");s.type="search",s.placeholder="Find name, code or ID",s.setAttribute("aria-label","Find configuration object"),s.value=t.query,s.addEventListener("input",()=>o({query:s.value})),r.append(s);let p=e("button","ghost","Open another");return p.type="button",p.addEventListener("click",()=>o({model:null,fileName:null,selectedKey:null,query:""})),r.append(p),r}function Q(t,o){if(!o)return!0;let n=o.toLowerCase();return t.name.toLowerCase().includes(n)||Object.values(t.sourceIds).some(r=>String(r).toLowerCase().includes(n))}function X(t,o){let n=t.model,r=e("div","stack"),i=e("nav","tabs sub"),s=[["policies","Policies",n.policies()],["payment","Payment Types",n.payments()],["attendee","Attendee Types",n.attendees()],["lists","Lists",n.allLists()]];for(let[a,d,l]of s){let f=e("button",t.category===a?"tab active":"tab",`${d} (${l.length})`);f.type="button",f.addEventListener("click",()=>o({category:a})),i.append(f)}r.append(i);let c=s.find(a=>a[0]===t.category)[2].filter(a=>Q(a,t.query));return c.length?(t.category==="policies"?r.append(Z(t,o,c)):r.append(te(t,o,c)),r):(r.append(e("p","empty",t.query?"No objects match the search.":"No objects of this kind in the package.")),r)}function Z(t,o,n){let r=t.model,i=e("table","grid");i.setAttribute("aria-label","Policies");let s=e("thead"),p=e("tr");for(let a of["Policy","Expense Types","Header Forms","Entry Forms"])p.append(e("th",void 0,a));s.append(p),i.append(s);let c=e("tbody");for(let a of n){let d=r.pkg.coverage.assignments.filter(u=>u.policyKey===a.key),l=r.edgesFrom(a.key).filter(u=>u.type==="policyReportForm").length,f=new Set(d.flatMap(u=>u.formKeys)).size,y=t.open.has(a.key),m=e("tr",a.key===t.selectedKey?"selected":""),g=e("td"),b=e("button","link caret",`${y?"\u25BE":"\u25B8"} ${a.name}`);if(b.type="button",b.setAttribute("aria-expanded",String(y)),b.addEventListener("click",()=>{let u=new Set(t.open);u.has(a.key)?u.delete(a.key):u.add(a.key),o({open:u,selectedKey:a.key})}),g.append(b),m.append(g),m.append(e("td","num",String(new Set(d.filter(u=>u.expenseTypeKey).map(u=>u.expenseTypeKey)).size))),m.append(e("td","num",String(l))),m.append(e("td","num",String(f))),c.append(m),y){let u=e("tr","expanded"),E=e("td");E.colSpan=4,E.append(ee(t,o,a)),u.append(E),c.append(u)}}return i.append(c),i}function ee(t,o,n){let r=t.model,i=r.pkg.coverage.assignments.filter(a=>a.policyKey===n.key),s=e("div","stack"),p=i.filter(a=>!a.expenseTypeKey),c=i.filter(a=>a.expenseTypeKey);for(let[a,d]of[["Report Header Forms",p],["Expense Types and Entry Forms",c]]){if(!d.length)continue;let l=e("section","stack");l.append(e("h4",void 0,`${a} (${d.length})`));let f=e("table","grid nested");f.setAttribute("aria-label",a);let y=e("thead"),m=e("tr"),g=a==="Report Header Forms"?["Header Form","Status"]:["Expense Type","Entry Form","Fields","Status"];for(let u of g)m.append(e("th",void 0,u));y.append(m),f.append(y);let b=e("tbody");for(let u of d){let E=u.expenseTypeKey?r.objects.get(u.expenseTypeKey):void 0,k=u.formKeys.length?r.objects.get(u.formKeys[0]):void 0,L=e("tr",k&&k.key===t.selectedKey?"selected":"");if(a!=="Report Header Forms"){let v=e("td");if(E){let O=e("button","link",E.name);O.type="button",O.addEventListener("click",()=>o({selectedKey:E.key})),v.append(O),v.append(e("div","mono muted tiny",Object.values(E.sourceIds).join(" \xB7 ")))}else v.append(e("span","muted","\u2014"));L.append(v)}let A=e("td");if(k){let v=e("button","link",k.name);v.type="button",v.addEventListener("click",()=>o({selectedKey:k.key})),A.append(v)}else A.append(e("span","muted",u.metadataOnly?"Form ID unavailable":"Not retrieved"));L.append(A),a!=="Report Header Forms"&&L.append(e("td","num",k?String(S(r.fields(k.key)).length):"\u2014"));let j=e("td","muted small");j.append(e("span",`badge ${u.status}`,u.status)),j.append(e("div","tiny",u.reason)),L.append(j),b.append(L)}f.append(b),l.append(f),s.append(l)}return i.length||s.append(e("p","muted small","No assignments recorded for this policy.")),s}function te(t,o,n){let r=t.model,i=t.category==="lists",s=e("table","grid");s.setAttribute("aria-label",i?"Lists":"Configuration objects");let p=e("thead"),c=e("tr");for(let d of i?["List","References","Status"]:["Name","Code / ID","Status"])c.append(e("th",void 0,d));p.append(c),s.append(p);let a=e("tbody");for(let d of n){let l=e("tr",d.key===t.selectedKey?"selected":""),f=e("td"),y=e("button","link",d.name);if(y.type="button",y.addEventListener("click",()=>o({selectedKey:d.key})),f.append(y),l.append(f),i){let m=r.edgesTo(d.key).filter(g=>g.type==="fieldList").length;l.append(e("td","num",String(m)))}else l.append(e("td","mono muted tiny",Object.values(d.sourceIds).join(" \xB7 ")));l.append(e("td","muted small",d.status)),a.append(l)}return s.append(a),s}function ne(t,o){let n=t.model,r=e("div","tree");r.setAttribute("role","tree"),r.setAttribute("aria-label","Configuration tree");let i=(s,p,c)=>{let a=e("div","tree-node");a.style.setProperty("--depth",String(p));let d=e("div","tree-row");s.key===t.selectedKey&&d.classList.add("selected");let l=oe(n,s),f=l.length>0,y=t.open.has(s.key);if(f){let g=e("button","caret",y?"\u25BE":"\u25B8");g.type="button",g.setAttribute("aria-label",`${y?"Collapse":"Expand"} ${s.name}`),g.addEventListener("click",b=>{b.stopPropagation();let u=new Set(t.open);u.has(s.key)?u.delete(s.key):u.add(s.key),o({open:u})}),d.append(g)}else d.append(e("span","caret-spacer"));let m=e("button","link grow",s.name);if(m.type="button",m.addEventListener("click",()=>o({selectedKey:s.key})),d.append(m),d.append(e("span","badge muted tiny",q[s.type]??s.type)),s.status!=="resolved"&&d.append(e("span",`badge ${s.status} tiny`,s.status)),a.append(d),f&&y){let g=e("div","tree-children");g.setAttribute("role","group");for(let b of l)i(b,p+1,g);a.append(g)}c.append(a)};return n.root?i(n.root,0,r):r.append(e("p","empty","This package has no expense group object.")),r}function oe(t,o){if(o.type==="expenseGroup")return t.policies();if(o.type==="policy"){let n=t.sorted(t.children(o.key,"policyExpenseType"));return[...t.edgesFrom(o.key).filter(i=>i.type==="policyReportForm").map(i=>t.objects.get(i.to)).filter(i=>!!i),...n]}return o.type==="expenseType"?t.edgesFrom(o.key).filter(n=>n.type==="expenseTypeEntryForm").map(n=>t.objects.get(n.to)).filter(n=>!!n):o.type==="form"?S(t.fields(o.key)):o.type==="formField"?t.lists(o.key):[]}function re(t,o){let n=t.model,r=n.pkg.coverage,i=e("div","stack"),s=e("div","counters"),p=[["Status",r.status==="partial"?"Partial":"Retrieved within scope"],["Expected assignments",String(r.expectedAssignments)],["Observed",String(r.observedAssignments)],["Metadata only",String(r.metadataOnlyAssignments)],["With v4 metadata",String(r.assignmentsWithV4Metadata)],["Confirmed current",String(r.confirmedCurrentAssignments)],["Lists known",String(r.listsKnown)],["Gaps",String(n.pkg.gaps.length)]];for(let[a,d]of p){let l=e("div","counter");l.append(e("span","muted tiny",a)),l.append(e("span","counter-value",d)),s.append(l)}i.append(s),r.requiresAdminReview&&i.append(e("p","note","Observed assignments come from sample reports and require verification against the current administrative configuration."));let c=n.pkg.gaps.filter(a=>!t.query||a.reason.toLowerCase().includes(t.query.toLowerCase())||a.stage.toLowerCase().includes(t.query.toLowerCase()));if(i.append(e("h3",void 0,`Dependency gaps (${c.length})`)),!c.length)i.append(e("p","empty",t.query?"No gaps match the search.":"No dependency gaps recorded."));else{let a=e("table","grid");a.setAttribute("aria-label","Dependency gaps");let d=e("thead"),l=e("tr");for(let y of["Stage","Reason","Retryable","Object"])l.append(e("th",void 0,y));d.append(l),a.append(d);let f=e("tbody");for(let y of c){let m=e("tr");m.append(e("td","small",y.stage)),m.append(e("td","small",y.reason)),m.append(e("td","small muted",y.retryable?"Yes":"No"));let g=e("td"),b=y.objectKey?n.objects.get(y.objectKey):void 0;if(b){let u=e("button","link",b.name);u.type="button",u.addEventListener("click",()=>o({selectedKey:b.key})),g.append(u)}else g.append(e("span","muted","\u2014"));m.append(g),f.append(m)}a.append(f),i.append(a)}return i}function ie(t,o){let n=t.model,r=e("aside","pane detail");r.setAttribute("aria-label","Object details");let i=t.selectedKey?n.objects.get(t.selectedKey):void 0;if(!i)return r.append(e("p","empty","Select an object to see its definition.")),r;let s=e("div","detail-head");if(s.append(e("span","muted tiny",q[i.type]??i.type)),s.append(e("h3",void 0,i.name)),s.append(e("span",`badge ${i.status}`,i.status)),s.append(e("p","mono muted tiny",Object.values(i.sourceIds).join(" \xB7 ")||"No source ID")),r.append(s),i.type==="form"){let p=S(n.fields(i.key)),c=n.fields(i.key).length-p.length;r.append(e("p","muted small",`${J(i)} \xB7 ${p.length} fields on the layout`)),r.append(se(n,p,c,o))}else if(i.type==="formField")r.append(ae(i,n));else{let p=n.edgesFrom(i.key).filter(a=>a.type!=="formField");if(p.length){let a=e("section","stack");a.append(e("h4",void 0,"Related configuration"));for(let d of p){let l=n.objects.get(d.to);if(!l)continue;let f=e("button","related");f.type="button",f.append(e("span","muted tiny",R[d.type]??d.type)),f.append(e("span",void 0,l.name)),f.addEventListener("click",()=>o({selectedKey:l.key})),a.append(f)}r.append(a)}let c=n.edgesTo(i.key);if(c.length){let a=e("section","stack");a.append(e("h4",void 0,"Used by"));for(let d of c.slice(0,20)){let l=n.objects.get(d.from);if(!l)continue;let f=e("button","related");f.type="button",f.append(e("span","muted tiny",R[d.type]??d.type)),f.append(e("span",void 0,l.name)),f.addEventListener("click",()=>o({selectedKey:l.key})),a.append(f)}r.append(a)}}return r.append(de(i.definition,"Definition")),r}function se(t,o,n,r){let i=e("div","table-scroll"),s=e("table","grid fields");s.setAttribute("aria-label","Form fields");let p=e("thead"),c=e("tr");for(let d of["Seq","Name","Label","ID","Control","Type","Default","Max","Req","List"])c.append(e("th",void 0,d));p.append(c),s.append(p);let a=e("tbody");for(let d of o){let l=e("tr");l.append(e("td","num",String(F(d)??"")));let f=e("td"),y=e("button","link",W(d));y.type="button",y.addEventListener("click",()=>r({selectedKey:d.key})),f.append(y),l.append(f),l.append(e("td","muted small",h(d.definition.Label??d.definition.label))),l.append(e("td","mono tiny",h(d.sourceIds.fieldId??d.definition.fieldId))),l.append(e("td","muted small",h(d.definition.controlType))),l.append(e("td","muted small",h(d.definition.dataType))),l.append(e("td","muted small",h(K(d)))),l.append(e("td","num muted small",h(d.definition.maximumLength))),l.append(e("td","muted small",N(d.definition.isRequired)));let m=e("td");for(let g of t.lists(d.key)){let b=e("button","link",g.name);b.type="button",b.addEventListener("click",()=>r({selectedKey:g.key})),m.append(b)}m.childElementCount||m.append(e("span","muted","\u2014")),l.append(m),a.append(l)}return s.append(a),i.append(s),n>0&&i.append(e("p","muted tiny",`${n} field${n===1?"":"s"} without a sequence ${n===1?"is":"are"} not shown; ${n===1?"it is":"they are"} in the package.`)),i}function ae(t,o){let n=e("section","stack");n.append(e("h4",void 0,"Field"));let r=[["Name",h(t.definition.fieldName)],["Label",h(t.definition.Label??t.definition.label)],["Field ID",h(t.sourceIds.fieldId)],["Control type",h(t.definition.controlType)],["Data type",h(t.definition.dataType)],["Default value",h(K(t))],["Max length",h(t.definition.maximumLength)],["Required",N(t.definition.isRequired)],["Sequence",h(t.definition.fieldSequence??t.definition.Sequence)],["List level",h(t.definition.listLevel)],["External list",h(t.definition.isExternalList)]],i=e("dl","fields-list");for(let[p,c]of r)c!=="\u2014"&&(i.append(e("dt","muted small",p)),i.append(e("dd","small",c)));n.append(i);let s=o.lists(t.key);return s.length&&n.append(e("p","muted small",`Bound to ${s.map(p=>p.name).join(", ")}.`)),n}function de(t,o){let n=Object.entries(t).filter(([,s])=>s!=null&&s!==""),r=e("details","definition");if(r.append(e("summary",void 0,`${o} (${n.length})`)),!n.length)return r.append(e("p","muted small","Nothing recorded.")),r;let i=e("dl","fields-list");for(let[s,p]of n)i.append(e("dt","muted small",s)),i.append(e("dd","mono tiny",h(p)));return r.append(i),r}function pe(t){w=t;let o={model:null,fileName:null,tab:"relationships",category:"policies",selectedKey:null,query:"",open:new Set},n=r=>{Object.assign(o,r),C(t,o,n)};C(t,o,n)}return V(le);})();
+
+ConcurExportViewer.mount(document.getElementById('viewer'));
+</script>
+</body>
+</html>

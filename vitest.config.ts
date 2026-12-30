@@ -30,7 +30,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'default',
-          include: ['src/**/*.test.{ts,tsx}', 'server/**/*.test.ts', '*.test.ts'],
+          include: ['src/**/*.test.{ts,tsx}', 'server/**/*.test.ts', 'viewer/**/*.test.ts', '*.test.ts'],
           exclude: [...HEAVY_SUITES, 'node_modules/**'],
         },
       },

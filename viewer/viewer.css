@@ -1,0 +1,197 @@
+/*
+ * Viewer styles, inlined into the single-file bundle.
+ *
+ * Kept deliberately close to the app's palette so a screenshot of the viewer and
+ * a screenshot of the workspace read as the same product. Values are literal
+ * rather than CSS variables because this file ships outside the app's theme.
+ */
+
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --ink: #14171c;
+  --muted: #6b7280;
+  --line: #e3e6eb;
+  --action: #1d4ed8;
+  --primary: #1d4ed8;
+  --success: #15803d;
+  --warning: #b45309;
+  --destructive: #b91c1c;
+  --selected: #eef2ff;
+  --radius: 8px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+#viewer { min-height: 100vh; padding: 20px; }
+
+h1 { font-size: 20px; margin: 0 0 6px; }
+h3 { font-size: 14px; margin: 0 0 8px; }
+h4 { font-size: 12px; margin: 0 0 6px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.tiny { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.grow { flex: 1; min-width: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ── Landing ─────────────────────────────────────────────── */
+
+.landing { max-width: 720px; margin: 8vh auto 0; text-align: center; }
+
+.drop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; margin: 24px 0 0; padding: 48px 24px;
+  border: 2px dashed var(--line); border-radius: 12px; background: var(--card);
+  cursor: pointer; transition: border-color .15s, background .15s;
+}
+.drop:hover, .drop.over { border-color: var(--primary); background: var(--selected); }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.drop-title { font-weight: 600; }
+
+/* ── Workspace shell ─────────────────────────────────────── */
+
+.workspace { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 40px); }
+
+.bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.title { margin: 0; font-weight: 600; }
+
+.search {
+  width: 220px; padding: 6px 10px; font: inherit; color: inherit;
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+}
+.search:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tabs.sub { margin-bottom: 4px; }
+
+.tab {
+  padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 500;
+  color: var(--muted); background: transparent; border: 1px solid transparent;
+  border-radius: 6px; cursor: pointer;
+}
+.tab:hover { color: var(--ink); background: rgba(0, 0, 0, .04); }
+.tab.active { color: #fff; background: var(--primary); border-color: var(--primary); }
+.tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.ghost {
+  padding: 6px 12px; font: inherit; font-size: 12px; color: var(--action);
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.ghost:hover { background: var(--selected); }
+
+/* ── Split ───────────────────────────────────────────────── */
+
+.split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 12px; flex: 1; min-height: 0; }
+
+.pane { min-height: 0; overflow: auto; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.pane.detail { overflow: auto; }
+
+@media (max-width: 1100px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .workspace { height: auto; }
+  .pane { max-height: 60vh; }
+}
+
+/* ── Tables ──────────────────────────────────────────────── */
+
+.grid { width: 100%; border-collapse: collapse; font-size: 12px; }
+.grid th {
+  position: sticky; top: 0; z-index: 1;
+  padding: 8px 10px; text-align: left; font-weight: 500;
+  color: var(--muted); background: #f3f4f6; border-bottom: 1px solid var(--line);
+}
+.grid td { padding: 8px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.grid tbody tr:hover { background: rgba(0, 0, 0, .02); }
+.grid tbody tr.selected { background: var(--selected); }
+.grid.nested { margin-top: 2px; }
+.grid.expanded td { background: rgba(0, 0, 0, .03); }
+.grid.fields { min-width: 720px; }
+.table-scroll { overflow: auto; max-height: 52vh; border: 1px solid var(--line); border-radius: 6px; }
+
+.link {
+  padding: 0; font: inherit; color: var(--action); text-align: left;
+  background: none; border: 0; cursor: pointer;
+}
+.link:hover { text-decoration: underline; }
+.link:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.caret { font-family: var(--mono); color: var(--muted); }
+.caret-spacer { display: inline-block; width: 1em; }
+
+.badge {
+  display: inline-block; padding: 1px 7px; font-size: 11px; font-weight: 600;
+  border: 1px solid var(--line); border-radius: 999px; background: #f3f4f6; color: var(--muted);
+}
+.badge.resolved { color: var(--success); border-color: rgba(21, 128, 61, .3); background: rgba(21, 128, 61, .08); }
+.badge.partial, .badge.unresolved { color: var(--warning); border-color: rgba(180, 83, 9, .3); background: rgba(180, 83, 9, .08); }
+.badge.conflict { color: var(--destructive); border-color: rgba(185, 28, 28, .3); background: rgba(185, 28, 28, .08); }
+.badge.legacy { color: var(--muted); }
+
+/* ── Tree ────────────────────────────────────────────────── */
+
+.tree { font-size: 13px; }
+.tree-node { position: relative; }
+.tree-row {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 6px 3px calc(var(--depth) * 16px);
+  border-radius: 4px;
+}
+.tree-row:hover { background: rgba(0, 0, 0, .03); }
+.tree-row.selected { background: var(--selected); }
+.tree-children { position: relative; }
+/* A vertical rule per level, drawn behind the rows, is what makes the nesting
+   readable without an SVG canvas or a layout library. */
+.tree-children::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0;
+  border-left: 1px solid var(--line);
+}
+
+/* ── Detail ──────────────────────────────────────────────── */
+
+.detail-head { display: flex; flex-direction: column; gap: 4px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.detail-head h3 { margin: 0; font-size: 16px; }
+
+.stack { display: flex; flex-direction: column; gap: 12px; }
+
+.related {
+  display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px;
+  font: inherit; font-size: 12px; text-align: left; color: inherit;
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.related:hover { background: var(--selected); border-color: var(--primary); }
+
+.fields-list { display: grid; grid-template-columns: minmax(90px, 34%) 1fr; gap: 4px 12px; margin: 0; }
+.fields-list dt { min-width: 0; overflow-wrap: anywhere; }
+.fields-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.definition { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-top: 10px; }
+.definition summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); }
+.definition .fields-list { margin-top: 8px; }
+
+/* ── Coverage ────────────────────────────────────────────── */
+
+.counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.counter { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: #f9fafb; border: 1px solid var(--line); border-radius: 6px; }
+.counter-value { font-size: 15px; font-weight: 600; }
+
+.note { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--warning); background: rgba(180, 83, 9, .06); border: 1px solid rgba(180, 83, 9, .3); border-radius: 6px; }
+
+.empty { padding: 24px 8px; text-align: center; color: var(--muted); }
+
+.error {
+  margin-bottom: 12px; padding: 10px 12px; font-size: 13px;
+  color: var(--destructive); background: rgba(185, 28, 28, .06);
+  border: 1px solid rgba(185, 28, 28, .3); border-radius: var(--radius);
+}

@@ -35,10 +35,17 @@ Key docs:
 npm install            # install dependencies
 npm run dev            # Vite dev server on PORT (default 5173), with the Concur backend middleware
 npm test               # vitest run — full suite (83 files, ~774 tests); on Windows run it from an uppercase C: cwd
-npm run build          # tsc -b (type-check src/) + vite build → dist/
+npm run build          # tsc -b (type-check src/) + vite build → dist/, then the standalone viewer
+npm run build:viewer   # only regenerate viewer.html from viewer/
 npm run preview        # serve dist/ on PORT (default 5173; preview has NO backend middleware)
 node scripts/generate-geo-data.mjs   # regenerate src/data/countries.json + subdivisions.json
 ```
+
+`viewer.html` is a committed build artifact: a single self-contained page that reads an exported
+configuration package offline, for handing to someone who does not have this app. Its source lives
+in `viewer/` (plain DOM, no React — every kilobyte of runtime is paid at open) and it imports the
+field-layout rules from `src/shared/fieldLayout.ts`, so it cannot disagree with the app about which
+fields a form shows. Rebuild it with `npm run build:viewer` after changing those rules.
 
 ### Starting the dev server (TLS for MGA)
 
