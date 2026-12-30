@@ -36,24 +36,26 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe('configurationFileName', () => {
-  it('names the package after the group and the start date', () => {
-    expect(configurationFileName('Bayer Austria', '2026-12-24T00:00:00Z')).toBe('Bayer Austria-2026-12-24.json');
+  it('slugs the group name and appends the start date', () => {
+    expect(configurationFileName('Bayer Austria', '2026-12-24T00:00:00Z')).toBe('bayer-austria-2026-12-24.json');
   });
 
   it('keeps a name a filesystem can store', () => {
     // The catalogue really contains these; a name with a rejected character
     // makes the browser drop the download without telling the operator.
-    expect(configurationFileName('*Global', '2026-12-30T00:00:00Z')).toBe('Global-2026-12-30.json');
-    expect(configurationFileName('\t Bayer Pharma Chemicals', '2026-12-30T00:00:00Z')).toBe('Bayer Pharma Chemicals-2026-12-30.json');
-    expect(configurationFileName('A/B: C?', '2026-12-30T00:00:00Z')).toBe('A-B- C--2026-12-30.json');
+    expect(configurationFileName('*Global', '2026-12-30T00:00:00Z')).toBe('global-2026-12-30.json');
+    expect(configurationFileName('\t Bayer Pharma Chemicals', '2026-12-30T00:00:00Z')).toBe('bayer-pharma-chemicals-2026-12-30.json');
+    expect(configurationFileName('A/B: C?', '2026-12-30T00:00:00Z')).toBe('a-b-c-2026-12-30.json');
   });
 
-  it('never produces a trailing space or dot, which Windows refuses', () => {
-    expect(configurationFileName('Bayer Austria. ', '2026-12-30T00:00:00Z')).toBe('Bayer Austria-2026-12-30.json');
+  it('collapses punctuation runs instead of leaving doubled dashes', () => {
+    expect(configurationFileName('Bayer  -  Austria', '2026-12-30T00:00:00Z')).toBe('bayer-austria-2026-12-30.json');
+    expect(configurationFileName('Bayer Austria. ', '2026-12-30T00:00:00Z')).toBe('bayer-austria-2026-12-30.json');
   });
 
-  it('falls back to a usable name when the group name is empty', () => {
+  it('falls back to a usable name when nothing alphanumeric remains', () => {
     expect(configurationFileName('   ', '2026-12-30T00:00:00Z')).toBe('configuration-2026-12-30.json');
+    expect(configurationFileName('***', '2026-12-30T00:00:00Z')).toBe('configuration-2026-12-30.json');
   });
 });
 describe('Configuration Export workspace', () => {
@@ -413,7 +415,7 @@ describe('Configuration Export workspace', () => {
     // The dialog closes and a status line says what was written.
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export configuration JSON' })).not.toBeInTheDocument());
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent('Bayer Austria-2026-12-24.json');
+    expect(status).toHaveTextContent('bayer-austria-2026-12-24.json');
     expect(status).toHaveTextContent('revision 3');
     expect(status).toHaveTextContent('with list items');
   });

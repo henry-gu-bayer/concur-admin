@@ -22,26 +22,25 @@ const statusTone = (status: ConfigStatus) => status === 'resolved' ? 'success' :
 const pretty = (value: unknown) => value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
 
 /**
- * File name for a downloaded package: `<group name>-YYYY-MM-DD.json`.
+ * File name for a downloaded package: `<group-slug>-YYYY-MM-DD.json`.
  *
- * The group name is kept as the operator sees it, with only the characters a
- * filesystem rejects replaced — the catalogue really does contain `*Global` and
- * a name that starts with a tab, and a download that silently fails to save is
- * worse than a slightly normalised name. Runs of whitespace collapse to one
- * space and leading/trailing dots and spaces are trimmed, because Windows
- * refuses a name ending in either.
+ * The slug is lower-case with runs of anything non-alphanumeric collapsed to a
+ * single dash (`Bayer Austria` → `bayer-austria`). A slug is what makes the name
+ * safe by construction: the catalogue really does contain `*Global` and a name
+ * starting with a tab, and a name a filesystem rejects makes the browser drop
+ * the download without telling the operator.
+ *
+ * The date is the run's start date, so the file matches the `retrievedAt` inside
+ * the package and two exports of one run do not collide.
  */
 export function configurationFileName(groupName: string, startedAt: string): string {
   const date = /^\d{4}-\d{2}-\d{2}/.test(startedAt) ? startedAt.slice(0, 10) : new Date(startedAt).toISOString().slice(0, 10);
-  const safe = groupName
-    // Collapse whitespace first: a tab or newline is a control character, so
-    // replacing it in the illegal-character pass would leave a stray dash that
-    // the whitespace pass can no longer fold away.
-    .replace(/\s+/g, ' ')
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
-    .replace(/^[\s.\-]+|[\s.]+$/g, '')
+  const slug = groupName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
     .slice(0, 120) || 'configuration';
-  return `${safe}-${date}.json`;
+  return `${slug}-${date}.json`;
 }
 /**
  * Fallback until the saved settings arrive. The retrieval scope itself lives on
