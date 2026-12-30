@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { categories } from './categories';
 
 describe('categories registry', () => {
-  it('registers Identity as an implemented Users category', () => {
+  it('registers User as an implemented Users category', () => {
     const users = categories.find((category) => category.id === 'users');
 
     expect(users).toMatchObject({
       id: 'users',
-      label: 'Identity',
+      label: 'User',
       group: 'Users',
     });
     expect(users?.description).toContain('Login ID');

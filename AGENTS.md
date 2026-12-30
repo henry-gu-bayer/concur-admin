@@ -220,8 +220,12 @@ Key modules:
   package — the corporate proxy blocks them); add new icons there by copying their SVG paths from
   phosphoricons.com.
   `ExpenseConfigView` is the expense-group workspace: it hosts `ConfigurationExportView` (the
-  group's retrieval, relationships, coverage and JSON export) with `UserConfigurationPanel` as a
-  secondary tab. The retrieval scope it used to edit inline now lives in `SettingsView`.
+  group's retrieval, relationships, coverage and JSON export). Its toolbar collapses to a
+  one-line summary once a group is chosen, because the picker is no longer the task; the
+  retrieval scope it used to edit inline lives in `SettingsView` and is surfaced as that
+  summary's tooltip. `UserConfigurationPanel` sits under User, beside the other user-scoped
+  views, because it answers "what is this login ID configured with" rather than "what does
+  this group contain".
 - `src/api/` — per-domain API clients. All Concur calls go through `concurFetch`/`concurGet`
   (`src/api/concurFetch.ts`), which awaits a valid token and adds the entity header.
 - `src/auth/` — token store with countdown/auto-refresh (`getValidToken`, `useAccessToken`).

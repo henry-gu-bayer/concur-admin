@@ -28,6 +28,7 @@ import {
 } from '../types';
 import { ProfileDetailField, ProfileDetailsHeader, ProfileDetailSection, ProfileSchemaTable, profileDetailsPanelClass, ProfileDetailsStateContent } from './ProfileDetailsUI';
 import { UserReportsButton } from './UserReportsButton';
+import { UserConfigurationPanel } from './UserConfigurationPanel';
 import { LocalSnapshotLoadingState } from './LocalSnapshotLoadingState';
 import { SpendProfileDetailSections } from './SpendProfileDetailSections';
 import { TravelProfileDetailSections } from './TravelProfileDetailSections';
@@ -72,7 +73,7 @@ export function UsersView() {
   const [travelError, setTravelError] = useState<string | null>(null);
   const [profileRefreshing, setProfileRefreshing] = useState(false);
   const [localDetail, setLocalDetail] = useState<SpendProfileLocalDetail | null>(null);
-  const [mode, setMode] = useState<'find-one' | 'all-active' | 'spend-profiles' | 'travel-profiles'>('find-one');
+  const [mode, setMode] = useState<'find-one' | 'all-active' | 'spend-profiles' | 'travel-profiles' | 'configuration'>('find-one');
   const findColumns = useColumnWidths([190, 230, 150, 230, 100]);
 
   // Monotonic request ids: a response is applied only if no newer request
@@ -273,6 +274,9 @@ export function UsersView() {
         <button type="button" onClick={() => setMode('all-active')} aria-pressed={mode === 'all-active'} className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${mode === 'all-active' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>User Profiles</button>
         <button type="button" onClick={() => setMode('spend-profiles')} aria-pressed={mode === 'spend-profiles'} className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${mode === 'spend-profiles' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>Spend Profiles</button>
         <button type="button" onClick={() => setMode('travel-profiles')} aria-pressed={mode === 'travel-profiles'} className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${mode === 'travel-profiles' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>Travel Profiles</button>
+        {/* What one login ID is configured with belongs beside the other
+            user-scoped views, not inside the expense-group workspace. */}
+        <button type="button" onClick={() => setMode('configuration')} aria-pressed={mode === 'configuration'} className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${mode === 'configuration' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>Configuration</button>
       </div>
 
       {mode === 'find-one' ? <>
@@ -423,7 +427,7 @@ export function UsersView() {
       } detail={liveDetailPanel} label="Resize user search results and profile details" initialListPercent={60} />
       </> : mode === 'all-active' ? (
         <ActiveUsersWorkspace key={`active-users-${entityId}`} entityId={entityId} onShowProfile={showProfile} detailPanel={liveDetailPanel} selectedUserId={selectedUserId} />
-      ) : mode === 'spend-profiles' ? <SpendProfilesWorkspace key={`spend-profiles-${entityId}`} entityId={entityId} /> : <TravelProfilesWorkspace key={`travel-profiles-${entityId}`} entityId={entityId} />}
+      ) : mode === 'spend-profiles' ? <SpendProfilesWorkspace key={`spend-profiles-${entityId}`} entityId={entityId} /> : mode === 'configuration' ? <UserConfigurationPanel/> : <TravelProfilesWorkspace key={`travel-profiles-${entityId}`} entityId={entityId} />}
     </div>
   );
 }

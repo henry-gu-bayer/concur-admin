@@ -90,10 +90,10 @@ export const categories: CategoryDescriptor[] = [
 
   {
     id: 'users',
-    label: 'Identity',
+    label: 'User',
     group: 'Users',
-    summary: 'Find users and browse User, Spend, and Travel Profiles.',
-    description: 'Find users by Login ID, Employee ID, work email, or UUID, and browse locally saved User, Spend, and Travel Profiles.',
+    summary: 'Find users, browse their profiles, and read their configuration.',
+    description: 'Find users by Login ID, Employee ID, work email, or UUID; browse locally saved User, Spend, and Travel Profiles; and read the expense configuration one login ID is configured with.',
     icon: icons.users,
     render: () => <UsersView />,
   },

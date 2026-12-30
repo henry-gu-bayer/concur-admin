@@ -37,15 +37,15 @@ beforeEach(() => {
 afterEach(cleanup);
 describe('Configuration Export workspace', () => {
   it('states the scope a run would use, reading it from the saved settings', async () => {
-    // The controls moved to the Settings page; this line keeps the scope visible
-    // so the operator does not have to open Settings to check what a run does.
+    // The controls live on the Settings page and the scope moved into the
+    // collapsed toolbar's tooltip, so it costs no text row.
     getExportRuns.mockResolvedValue({ runs: [] });
     getRetrievalSettings.mockResolvedValue({ lookbackDays: 30, maxReports: 50, maxRequests: 2_000, candidateCountry: 'DE', scanReports: true, listItems: true });
     render(<ConfigurationExportView entityId="us-uat" />);
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Expense group' }), 'g');
-    expect(await screen.findByText(/Approved reports · DE · modified within 30 days/)).toBeInTheDocument();
-    expect(screen.getByText(/up to 50 reports and 2,000 requests/)).toBeInTheDocument();
-    expect(screen.getByText(/including list items/)).toBeInTheDocument();
+    const scope = await screen.findByTitle(/Approved reports · DE · modified within 30 days/);
+    expect(scope).toHaveAttribute('title', expect.stringContaining('up to 50 reports and 2,000 requests'));
+    expect(scope).toHaveAttribute('title', expect.stringContaining('including list items'));
     // The old inline disclosure is gone.
     expect(screen.queryByText('Retrieval options')).not.toBeInTheDocument();
   });
@@ -59,14 +59,21 @@ describe('Configuration Export workspace', () => {
     const search = screen.getByRole('searchbox', { name: 'Find expense group' });
     await user.type(search, 'austria');
     await user.click(screen.getByRole('button', { name: /Bayer Austria/ }));
-    expect(select).toHaveValue('g');
-    await user.type(search, 'missing');
+    // Choosing a group collapses the picker, so the select is replaced by the
+    // one-line summary; reopening it keeps the choice.
+    await user.click(screen.getByRole('button', { name: 'Change expense group' }));
+    const reopened = screen.getByRole('combobox', { name: 'Expense group' });
+    expect(reopened).toHaveValue('g');
+    const searchAgain = screen.getByRole('searchbox', { name: 'Find expense group' });
+    await user.type(searchAgain, 'missing');
     expect(screen.getByText('No matching expense groups')).toBeVisible();
-    expect(select).toHaveValue('g');
-    await user.clear(search);
-    await user.type(search, 'A-42{Enter}');
-    expect(select).toHaveValue('a-42');
-    expect(search).toHaveValue('');
+    expect(reopened).toHaveValue('g');
+    await user.clear(searchAgain);
+    await user.type(searchAgain, 'A-42{Enter}');
+    // Picking a different group collapses the picker again; reopening shows it.
+    await user.click(await screen.findByRole('button', { name: 'Change expense group' }));
+    expect(screen.getByRole('combobox', { name: 'Expense group' })).toHaveValue('a-42');
+    expect(screen.getByRole('searchbox', { name: 'Find expense group' })).toHaveValue('');
   });
   it('groups object types and connects the selected expense type to its own entry form', async () => {
     const user = userEvent.setup();

@@ -111,6 +111,8 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
   // success needs a line that names what was written.
   const [exportError, setExportError] = useState(''); const [exported, setExported] = useState<{ fileName: string; revision: number; listItems: boolean; evidence: boolean } | null>(null);
   const [selectedRun, setSelectedRun] = useState('');
+  /** True once the operator has a group and has not asked to change it. */
+  const [compact, setCompact] = useState(false);
   const countryHint = useMemo(() => {
     const name = groups.find(group => group.id === groupId)?.name.toLowerCase() ?? '';
     return [...countries].sort((a, b) => b.name.length - a.name.length).find(country => name.endsWith(` ${country.name.toLowerCase()}`) || name === country.name.toLowerCase())?.code ?? '';
@@ -170,12 +172,19 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
   const filteredGroups = sortedGroups.filter(group => group.name.toLowerCase().includes(term) || group.id.toLowerCase().includes(term));
   const selectGroup = (id: string) => {
     setGroupSearch('');
+    // Choosing a group is the moment the picker stops being the task.
+    setCompact(Boolean(id));
     if (id === groupId) return;
     setGroupId(id);
     setSelectedRun('');
     setRun(null);
     setSelected('');
   };
+  const selectedGroupName = sortedGroups.find(group => group.id === groupId)?.name;
+  /** What a run would use, kept in a tooltip so it does not cost a text row. */
+  const scopeSummary = options.scanReports
+    ? `Approved reports · ${options.candidateCountry || 'All countries'} · modified within ${options.lookbackDays} days · up to ${options.maxReports} reports and ${options.maxRequests.toLocaleString('en-US')} requests${options.listItems ? ' · including list items' : ''}.`
+    : `Report search off; only known report IDs are checked${options.listItems ? ', including list items' : ''}.`;
   const matches = runs.filter(item => item.groupId === groupId);
   const budgetPaused = run?.state === 'paused' && run.requests >= run.options.maxRequests;
   const budgetNeedsIncrease = budgetPaused && options.maxRequests <= run.requests;
@@ -196,7 +205,20 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
       setExportError(err instanceof Error ? err.message : String(err));
     } finally { setBusy(false); } };
   return <section className="flex min-w-0 min-h-0 h-full flex-col gap-3" aria-label="Configuration export workspace">
-    <div className="shrink-0 space-y-2 rounded-lg border bg-card p-3">
+    {/* Once a group is chosen the picker is no longer the task, so the toolbar
+        collapses to a one-line summary. The full picker returns on demand:
+        the content is what the operator came for, and a permanent 160px
+        control block was taking a fifth of the viewport. */}
+    <div className="shrink-0 rounded-lg border bg-card px-3 py-2">
+      {compact ? <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold" title={groupId}>{selectedGroupName ?? 'No group selected'}</p>
+          <p className="truncate text-[11px] text-muted-foreground" title={scopeSummary}>{scopeSummary}</p>
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => setCompact(false)} aria-label="Change expense group">Change group</Button>
+        <Button variant="outline" size="md" loading={busy} disabled={running(run)} onClick={() => retrieve(!!run)}>{run ? 'Refresh from API' : 'Retrieve configuration'}</Button>
+        <Button variant="outline" size="md" disabled={!run || running(run)} onClick={() => { setExportItems(run?.options.listItems ?? true); setExportError(''); setExportOpen(true); }}><DownloadSimpleIcon size={16}/>Export JSON</Button>
+      </div> : <>
       <div className="flex flex-wrap items-end gap-2"><div className="relative min-w-[10rem] flex-1" onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setGroupSearch('');
       }} onKeyDown={event => {
@@ -231,13 +253,7 @@ export function ConfigurationExportView({ entityId }: { entityId: string }) {
         </Select>
       </div>
       <Button variant="outline" size="md" loading={busy} title="Retrieve expense groups" aria-label="Retrieve expense groups" onClick={reloadGroups}><ArrowClockwiseIcon size={18}/></Button><Button disabled={!groupId || running(run)} loading={busy} onClick={() => retrieve(!!run)}>{run ? 'Refresh from API' : 'Retrieve configuration'}</Button><Button variant="outline" disabled={!run || running(run)} onClick={() => { setExportItems(run?.options.listItems ?? true); setExportError(''); setExportOpen(true); }}><DownloadSimpleIcon size={16}/>Export JSON</Button></div>
-      {/* The scope is saved on the Settings page; this line states what a run
-          would use so the operator does not have to open Settings to check. */}
-      <p className="text-xs text-muted-foreground">
-        {options.scanReports
-          ? `Approved reports · ${options.candidateCountry || 'All countries'} · modified within ${options.lookbackDays} days · up to ${options.maxReports} reports and ${options.maxRequests.toLocaleString('en-US')} requests${options.listItems ? ' · including list items' : ''}.`
-          : `Report search off; only known report IDs are checked${options.listItems ? ', including list items' : ''}.`}
-      </p>
+      </>}
       {run && <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs"><Badge tone={running(run) ? 'primary' : run.state === 'finished' ? 'success' : 'warning'} dot>{run.state}</Badge>{running(run) && <CircleNotchIcon size={15} className="animate-spin text-primary"/>}<span className="font-medium">{run.stage}</span><span className="text-muted-foreground">· {run.assignmentsObserved}/{run.assignmentsExpected} observed · {run.assignmentsEnriched} with metadata · {run.listsResolved}/{run.listsKnown} lists · {run.requests}/{run.options.maxRequests} requests</span><div className="ml-auto flex flex-wrap items-center gap-2">{matches.length > 1 && <Select aria-label="Saved run" className="h-8 max-w-[14rem]" value={run.id} onChange={event => setSelectedRun(event.target.value)}>{matches.map(item => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString()} · {item.id === run.id ? run.state : item.state}</option>)}</Select>}{running(run) ? <><Button size="sm" variant="outline" disabled={run.state !== 'running' || busy} onClick={() => action('pause')}>Pause</Button><Button size="sm" variant="outline" disabled={busy || run.state === 'cancelling'} onClick={() => action('cancel')}>Cancel</Button></> : <><Button size="sm" variant="outline" loading={busy} disabled={budgetNeedsIncrease} onClick={() => action('resume')}>{run.state === 'finished' ? 'Scan remaining' : 'Resume'}</Button>{run.gaps.some(gap => gap.retryable) && <Button size="sm" variant="outline" disabled={busy || budgetNeedsIncrease} onClick={() => action('retry')}>Retry failed</Button>}</>}</div></div>}
       {budgetPaused && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <p>API request limit reached. Raise the budget in Settings, then resume.</p>

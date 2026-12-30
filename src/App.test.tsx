@@ -147,14 +147,14 @@ describe('App navigation', () => {
     expect(retrieveLists).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the Identity page from the Users menu', async () => {
+  it('opens the User page from the Users menu', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(sidebar().getByRole('button', { name: 'Identity' }));
+    await user.click(sidebar().getByRole('button', { name: 'User' }));
 
     expect(screen.getByText('Users view')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Identity' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'User' })).toBeInTheDocument();
   });
 
   it('opens the Forms & Fields page from the sidebar', async () => {
@@ -247,7 +247,7 @@ describe('App navigation', () => {
     expect(navigation).toHaveClass('bg-muted', 'text-foreground', 'border-border');
     expect(sidebar().getByRole('button', { name: 'Home' })).toHaveClass('border-uat/30', 'bg-uat/5', 'text-uat', 'focus-visible:ring-ring');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await user.click(sidebar().getByRole('button', { name: 'Identity' }));
+    await user.click(sidebar().getByRole('button', { name: 'User' }));
     expect(screen.getByText('Users view')).toBeInTheDocument();
 
     await user.click(toggle);
