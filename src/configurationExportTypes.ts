@@ -30,10 +30,13 @@ export interface ConfigExportSummary {
   stage: string; requests: number;
   reportsListed: number; reportsInspected: number; reportsAccepted: number; pending: number;
   assignmentsExpected: number; assignmentsObserved: number; assignmentsEnriched: number; listsKnown: number; listsResolved: number;
+  itemTasks?: number;
   itemCount: number; gapCount: number; objectCount: number;
 }
+export type ItemDownloadMode = 'saved' | 'fresh';
 export interface ConfigExportView extends ConfigExportSummary {
   objects: ConfigObject[]; relationships: ConfigEdge[]; assignments: ConfigAssignment[]; gaps: ConfigGap[];
+  itemSources?: Record<string, { updatedAt: string; complete: boolean; current: boolean }>;
   events: { time: string; stage: string; message: string }[];
 }
 export interface ConfigGroupChoice { id: string; name: string }

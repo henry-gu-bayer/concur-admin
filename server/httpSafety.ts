@@ -64,7 +64,7 @@ export function localRoutePolicy(rawUrl: string): RoutePolicy | null {
   }
   if (pathname.startsWith('/api/local/configuration-exports/')) {
     if (pathname === '/api/local/configuration-exports/runs') return { methods: ['GET', 'POST'], sameOrigin: true };
-    const mutation = pathname.endsWith('/groups/refresh') || /\/(pause|resume|retry|cancel|delete)$/.test(pathname);
+    const mutation = pathname.endsWith('/groups/refresh') || /\/(pause|resume|retry|cancel|delete|skip-items|retrieve-items)$/.test(pathname);
     return mutation ? { methods: ['POST'], sameOrigin: true } : { methods: ['GET'] };
   }
   // Report batch routes carry a user-supplied Report ID as the last segment of

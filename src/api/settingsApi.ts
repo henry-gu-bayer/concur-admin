@@ -11,7 +11,7 @@ export interface RetrievalSettings {
 }
 
 export const DEFAULT_RETRIEVAL_SETTINGS: RetrievalSettings = {
-  lookbackDays: 90,
+  lookbackDays: 500,
   maxReports: 100,
   maxRequests: 10_000,
   candidateCountry: '',

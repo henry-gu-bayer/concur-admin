@@ -19,13 +19,13 @@
   --ink: #14171c;
   --muted: #6b7280;
   --line: #e3e6eb;
-  --action: #1d4ed8;
-  --primary: #1d4ed8;
+  --action: #075bb7;
+  --primary: #0865cb;
   --success: #15803d;
   --warning: #b45309;
   --destructive: #b91c1c;
-  --selected: #eef2ff;
-  --radius: 8px;
+  --selected: #e7f4ff;
+  --radius: 12px;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -38,11 +38,11 @@ body {
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-#viewer { min-height: 100vh; padding: 20px; }
+#viewer { min-height: 100vh; padding: 16px; }
 
-h1 { font-size: 20px; margin: 0 0 6px; }
+h1 { font-size: 20px; margin: 0; }
 h3 { font-size: 14px; margin: 0 0 8px; }
-h4 { font-size: 12px; margin: 0 0 6px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+h4 { font-size: 12px; margin: 0; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -65,142 +65,231 @@ h4 { font-size: 12px; margin: 0 0 6px; text-transform: uppercase; letter-spacing
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .drop-title { font-weight: 600; }
 
-/* ── Workspace shell ─────────────────────────────────────── */
-
-.workspace { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 40px); }
-
-.bar {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-}
-.title { margin: 0; font-weight: 600; }
-
-.search {
-  width: 220px; padding: 6px 10px; font: inherit; color: inherit;
-  background: var(--card); border: 1px solid var(--line); border-radius: 6px;
-}
-.search:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.tabs.sub { margin-bottom: 4px; }
-
-.tab {
-  padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 500;
-  color: var(--muted); background: transparent; border: 1px solid transparent;
-  border-radius: 6px; cursor: pointer;
-}
-.tab:hover { color: var(--ink); background: rgba(0, 0, 0, .04); }
-.tab.active { color: #fff; background: var(--primary); border-color: var(--primary); }
-.tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-
-.ghost {
-  padding: 6px 12px; font: inherit; font-size: 12px; color: var(--action);
-  background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
-}
-.ghost:hover { background: var(--selected); }
-
-/* ── Split ───────────────────────────────────────────────── */
-
-.split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 12px; flex: 1; min-height: 0; }
-
-.pane { min-height: 0; overflow: auto; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
-.pane.detail { overflow: auto; }
-
-@media (max-width: 1100px) {
-  .split { grid-template-columns: minmax(0, 1fr); }
-  .workspace { height: auto; }
-  .pane { max-height: 60vh; }
+button, input, select {
+  color: inherit;
+  font: inherit;
+  border: 0;
+  background: transparent;
 }
 
-/* ── Tables ──────────────────────────────────────────────── */
-
-.grid { width: 100%; border-collapse: collapse; font-size: 12px; }
-.grid th {
-  position: sticky; top: 0; z-index: 1;
-  padding: 8px 10px; text-align: left; font-weight: 500;
-  color: var(--muted); background: #f3f4f6; border-bottom: 1px solid var(--line);
+button, summary { cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible, .drop:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+button:not(:disabled):hover, summary:hover { color: var(--action); }
+button:enabled:hover { background: var(--selected); }
+.ghost, .search, select {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid #ced6df;
+  border-radius: 7px;
+  background: var(--card);
 }
-.grid td { padding: 8px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
-.grid tbody tr:hover { background: rgba(0, 0, 0, .02); }
-.grid tbody tr.selected { background: var(--selected); }
-.grid.nested { margin-top: 2px; }
-.grid.expanded td { background: rgba(0, 0, 0, .03); }
-.grid.fields { min-width: 720px; }
-.table-scroll { overflow: auto; max-height: 52vh; border: 1px solid var(--line); border-radius: 6px; }
-
-.link {
-  padding: 0; font: inherit; color: var(--action); text-align: left;
-  background: none; border: 0; cursor: pointer;
+.ghost { color: var(--action); font-weight: 550; }
+.ghost.primary { color: #fff; background: var(--primary); border-color: var(--primary); }
+.ghost.primary:hover { color: #fff; background: var(--action); border-color: var(--action); }
+.search, select { max-width: 100%; min-width: 0; }
+.search { width: 195px; }
+select { max-width: 200px; }
+.workspace { display: flex; flex-direction: column; height: calc(100dvh - 32px); min-height: 380px; }
+.bar, .tabs, .toolbar, .form-info, .association {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
+.bar, .tabs, .pane {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.bar { padding: 14px 20px; border-radius: var(--radius) var(--radius) 0 0; border-bottom: 0; }
+.bar .grow { flex: 1 1 180px; }
+h1, h2, td, dd, .link, summary { overflow-wrap: anywhere; }
+h2 { font-size: 17px; margin: 0; }
+.tabs { gap: 4px; padding: 0 10px; border-radius: 0 0 var(--radius) var(--radius); }
+.tab, .more > summary { padding: 12px; font-weight: 600; border-bottom: 3px solid transparent; }
+.tab[aria-pressed="true"] { color: var(--action); border-color: var(--primary); }
+.more { margin-left: auto; position: relative; }
+.more[open] { z-index: 3; }
+.more button { display: block; width: 100%; }
+.more[open] summary { background: var(--selected); }
+.more[open] button { position: absolute; box-shadow: 0 4px 10px #1824361a; }
+.more[open] button:last-child { top: calc(100% + 36px); }
+.environment, .badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: #eef1f5;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+.environment { color: var(--action); background: var(--selected); }
+.badge.used { background: #daf3df; color: #176632; }
+.badge.match { background: #fff3d9; color: #885100; }
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 14px;
+  flex: 1;
+  min-height: 0;
+}
+.with-detail { grid-template-columns: minmax(0, 3fr) minmax(340px, 2fr); }
+.pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.toolbar, .form-info { padding: 13px 16px; border-bottom: 1px solid var(--line); }
+.toolbar .grow { flex: 1 1 115px; }
+.form-info { justify-content: space-between; padding: 8px 16px; }
+.table-scroll, .detail-scroll { overflow: auto; min-height: 0; flex: 1; }
+.table-scroll { scrollbar-gutter: stable; }
+table { border-spacing: 0; width: 100%; table-layout: auto; text-align: left; font-size: 13px; }
+th { position: sticky; top: 0; background: #f7f9fc; z-index: 1; min-width: 72px; }
+th, td { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { padding-block: 0; }
+.sort { padding: 11px 0; font-weight: 600; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.column-resize {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.column-resize::before {
+  content: '';
+  position: absolute;
+  inset: 8px 3px 8px auto;
+  width: 1px;
+  background: #bdc9d6;
+}
+.column-resize:hover::before, .column-resize:focus-visible::before { background: var(--primary); width: 2px; }
+.column-resize:focus-visible { outline-offset: -2px; }
+th[aria-sort="ascending"] button::after { content: ' ↑'; color: var(--primary); }
+th[aria-sort="descending"] button::after { content: ' ↓'; color: var(--primary); }
+td, td .link, td .badge { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+td .badge { text-align: center; }
+td.code { font-variant-numeric: tabular-nums; }
+table.resized { table-layout: fixed; }
+.with-detail th, .with-detail td { padding-inline: 10px; }
+.with-detail th { padding-right: 14px; }
+table:has(th:nth-child(8)) :is(th, td) { padding-inline: 7px; }
+table:has(th:nth-child(8)) th { padding-right: 14px; }
+@media (max-width: 900px) {
+  th, td { padding-inline: 8px; }
+  th { padding-right: 14px; }
+}
+@media (pointer: coarse) {
+  .column-resize { width: 20px; }
+  th, .with-detail th, table:has(th:nth-child(8)) th { padding-right: 20px; }
+}
+tr:hover td { background: #f6f9fd; }
+tr.selected td { background: var(--selected); }
+tr.selected td:first-child { box-shadow: inset 3px 0 var(--primary); }
+.link { text-align: left; padding: 0; font-weight: 550; color: var(--action); }
 .link:hover { text-decoration: underline; }
-.link:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-.caret { font-family: var(--mono); color: var(--muted); }
-.caret-spacer { display: inline-block; width: 1em; }
-
-.badge {
-  display: inline-block; padding: 1px 7px; font-size: 11px; font-weight: 600;
-  border: 1px solid var(--line); border-radius: 999px; background: #f3f4f6; color: var(--muted);
+aside .toolbar { background: var(--card); gap: 6px; }
+aside .toolbar .grow { flex-basis: 80px; }
+.quick-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--primary);
+  border-radius: 7px;
 }
-.badge.resolved { color: var(--success); border-color: rgba(21, 128, 61, .3); background: rgba(21, 128, 61, .08); }
-.badge.partial, .badge.unresolved { color: var(--warning); border-color: rgba(180, 83, 9, .3); background: rgba(180, 83, 9, .08); }
-.badge.conflict { color: var(--destructive); border-color: rgba(185, 28, 28, .3); background: rgba(185, 28, 28, .08); }
-.badge.legacy { color: var(--muted); }
-
-/* ── Tree ────────────────────────────────────────────────── */
-
-.tree { font-size: 13px; }
-.tree-node { position: relative; }
-.tree-row {
-  display: flex; align-items: center; gap: 6px;
-  padding: 3px 6px 3px calc(var(--depth) * 16px);
-  border-radius: 4px;
+.quick-icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.tree-row:hover { background: rgba(0, 0, 0, .03); }
-.tree-row.selected { background: var(--selected); }
-.tree-children { position: relative; }
-/* A vertical rule per level, drawn behind the rows, is what makes the nesting
-   readable without an SVG canvas or a layout library. */
-.tree-children::before {
-  content: ''; position: absolute; top: 0; bottom: 0; left: 0;
-  border-left: 1px solid var(--line);
+.quick-icon[aria-label="Close"] svg { width: 22px; height: 22px; stroke-width: 2.5; }
+.detail-scroll, .tree, .empty, .table-scroll > dl { padding: 18px; }
+.detail-scroll { background: #f2f5f8; }
+.detail-title {
+  margin: -18px -18px 18px;
+  padding: 16px 18px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
 }
-
-/* ── Detail ──────────────────────────────────────────────── */
-
-.detail-head { display: flex; flex-direction: column; gap: 4px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
-.detail-head h3 { margin: 0; font-size: 16px; }
-
-.stack { display: flex; flex-direction: column; gap: 12px; }
-
-.related {
-  display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px;
-  font: inherit; font-size: 12px; text-align: left; color: inherit;
-  background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+.detail-title h2 { margin-top: 4px; font-size: 19px; }
+.detail-card {
+  background: var(--card);
+  border: 1px solid #dce3eb;
+  border-radius: 15px;
+  box-shadow: 0 2px 5px #1c344f12, 0 1px 2px #1c344f0a;
+  overflow: hidden;
 }
-.related:hover { background: var(--selected); border-color: var(--primary); }
-
-.fields-list { display: grid; grid-template-columns: minmax(90px, 34%) 1fr; gap: 4px 12px; margin: 0; }
-.fields-list dt { min-width: 0; overflow-wrap: anywhere; }
-.fields-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-
-.definition { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-top: 10px; }
-.definition summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); }
-.definition .fields-list { margin-top: 8px; }
-
-/* ── Coverage ────────────────────────────────────────────── */
-
-.counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
-.counter { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: #f9fafb; border: 1px solid var(--line); border-radius: 6px; }
-.counter-value { font-size: 15px; font-weight: 600; }
-
-.note { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--warning); background: rgba(180, 83, 9, .06); border: 1px solid rgba(180, 83, 9, .3); border-radius: 6px; }
-
-.empty { padding: 24px 8px; text-align: center; color: var(--muted); }
-
-.error {
-  margin-bottom: 12px; padding: 10px 12px; font-size: 13px;
-  color: var(--destructive); background: rgba(185, 28, 28, .06);
-  border: 1px solid rgba(185, 28, 28, .3); border-radius: var(--radius);
+.detail-card + .detail-card { margin-top: 16px; }
+.detail-card > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  font-size: 16px;
+  font-weight: 650;
+  list-style: none;
+}
+.detail-card > summary::-webkit-details-marker { display: none; }
+.detail-card > summary::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: solid var(--primary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.detail-card[open] > summary { border-bottom: 1px solid #cbd5e1; }
+.detail-card[open] > summary::before { transform: rotate(45deg); }
+.detail-card > summary:focus-visible { outline-offset: -3px; }
+.detail-card > dl { padding: 12px 18px; }
+.detail-card dt, .detail-card dd { padding-block: 6px; border: 0; }
+.detail-card dt, .detail-card .association > span:first-child { font-weight: 600; color: var(--ink); }
+.detail-card > .association { margin-inline: 18px; padding-block: 12px; }
+.detail-card > .association:last-child { border-bottom: 0; }
+dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); margin: 0; }
+dt, dd { padding: 9px 0; border-bottom: 1px solid var(--line); margin: 0; }
+dt { padding-right: 14px; color: #4b596b; overflow-wrap: anywhere; }
+.association { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.association .link { flex: 1 1 150px; }
+.table-scroll > .association { padding-inline: 18px; }
+.tree details { padding: 6px 0 6px 16px; }
+.tree summary { display: inline-block; margin-right: 12px; }
+.tree summary::before { content: '› '; color: var(--action); }
+.tree details[open] > summary::before { content: '⌄ '; }
+.error { padding: 12px; color: var(--destructive); background: #fff; }
+.expanded { grid-template-columns: minmax(0, 1fr); }
+.expanded > section { display: none; }
+@media (max-width: 900px) {
+  .with-detail { grid-template-columns: minmax(0, 1fr); }
+  .with-detail > section { display: none; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  .more[open] { position: fixed; right: 12px; top: 12px; background: white; box-shadow: 0 4px 20px #18243633; }
+  .more[open] button { position: static; }
+  .more[open] summary { padding: 8px; }
+  .quick-expand { display: none; }
+}
+@media (max-width: 540px) {
+  #viewer { padding: 8px; }
+  .workspace { height: calc(100dvh - 16px); }
+  .bar, .toolbar { padding: 10px; gap: 6px; }
+  .bar .grow { flex-basis: 60%; }
+  .toolbar .grow { flex-basis: 100%; }
+  .search, select { flex: 1 1 130px; }
+  .tab { padding: 9px; }
+  .split { margin-top: 8px; }
+  .detail-scroll { padding: 12px; }
+  .detail-title { margin: -12px -12px 12px; padding: 12px; }
+  .detail-card + .detail-card { margin-top: 12px; }
+  .detail-card > summary, .detail-card > dl { padding: 12px 14px; }
+  .detail-card > .association { margin-inline: 14px; }
+  .detail-scroll dl { grid-template-columns: minmax(0, 1fr); }
+  .detail-scroll dt { border: 0; padding-bottom: 0; }
+  .detail-scroll dd { padding-top: 2px; }
 }
 
 </style>
@@ -208,7 +297,7 @@ h4 { font-size: 12px; margin: 0 0 6px; text-transform: uppercase; letter-spacing
 <body>
 <div id="viewer"></div>
 <script>
-"use strict";var ConcurExportViewer=(()=>{var T=Object.defineProperty;var H=Object.getOwnPropertyDescriptor;var $=Object.getOwnPropertyNames;var I=Object.prototype.hasOwnProperty;var D=(t,o,n)=>o in t?T(t,o,{enumerable:!0,configurable:!0,writable:!0,value:n}):t[o]=n;var G=(t,o)=>{for(var n in o)T(t,n,{get:o[n],enumerable:!0})},B=(t,o,n,r)=>{if(o&&typeof o=="object"||typeof o=="function")for(let i of $(o))!I.call(t,i)&&i!==n&&T(t,i,{get:()=>o[i],enumerable:!(r=H(o,i))||r.enumerable});return t};var V=t=>B(T({},"__esModule",{value:!0}),t);var x=(t,o,n)=>D(t,typeof o!="symbol"?o+"":o,n);var le={};G(le,{mount:()=>pe});function F(t){let o=t.definition.fieldSequence??t.definition.Sequence??t.definition.sequence;if(o==null||o==="")return null;let n=Number(o);return Number.isFinite(n)?n:null}function K(t){let o=t.definition.defaultValue;if(o==null||o==="")return null;if(typeof o!="object"||Array.isArray(o))return String(o);let n=o;if(n.isValid===!1)return null;let r=n.value??n.code;return r==null||r===""?null:String(r)}function S(t){let o=t.map(i=>({field:i,sequence:F(i)})).filter(i=>i.sequence!==null),n=i=>i.observations.some(s=>s.source.includes("v4")),r=new Map;for(let{field:i,sequence:s}of o){let p=r.get(s)??[];p.push(i),r.set(s,p)}return[...r.entries()].sort((i,s)=>i[0]-s[0]).map(([,i])=>{if(i.length===1)return i[0];let s=i.find(n)??[...i].sort((c,a)=>c.name.localeCompare(a.name))[0],p=i.filter(c=>c!==s&&!n(c)).map(c=>c.definition.Label??c.definition.label).find(Boolean);return!p||s.definition.Label?s:{...s,definition:{...s.definition,Label:p}}})}var q={expenseGroup:"Expense group",policy:"Policy",expenseType:"Expense type",paymentType:"Payment type",attendeeType:"Attendee type",form:"Form",formField:"Form field",list:"List",listItem:"List item"},R={groupPolicy:"Policy",groupPaymentType:"Payment type",groupAttendeeType:"Attendee type",policyExpenseType:"Expense type",policyReportForm:"Report header form",expenseTypeEntryForm:"Expense entry form",formField:"Form field",fieldList:"List binding",connectedFieldParent:"Connected field"};function e(t,o,n){let r=document.createElement(t);return o&&(r.className=o),n!==void 0&&(r.textContent=n),r}var h=t=>t==null||t===""?"\u2014":typeof t=="object"?JSON.stringify(t):String(t);function J(t){return t.definition.formType==="reportHeader"?"Report Header Form":"Expense Entry Form"}function W(t){let o=t.definition.fieldName??t.definition.Label??t.definition.label;if(o&&o!=="<Unnamed>")return String(o);let n=t.sourceIds.fieldId??t.definition.fieldId??t.definition.Id;return n?`${String(n)} (not enabled)`:"Unnamed field"}function N(t){return t===!0||t==="Y"||t==="true"?"Yes":t===!1||t==="N"||t==="false"?"No":"\u2014"}var P=class{constructor(o){this.pkg=o;x(this,"objects",new Map);x(this,"root");x(this,"byType",new Map);x(this,"outgoing",new Map);x(this,"incoming",new Map);for(let n of o.objects)this.objects.set(n.key,n);for(let n of o.relationships)this.objects.has(n.to)&&((this.outgoing.get(n.from)??this.outgoing.set(n.from,[]).get(n.from)).push(n),(this.incoming.get(n.to)??this.incoming.set(n.to,[]).get(n.to)).push(n));this.root=o.objects.find(n=>n.type==="expenseGroup");for(let n of o.objects){let r=this.byType.get(n.type)??[];r.push(n),this.byType.set(n.type,r)}}children(o,n){return(this.outgoing.get(o)??[]).filter(r=>!n||r.type===n).map(r=>this.objects.get(r.to)).filter(r=>!!r)}edgesFrom(o){return this.outgoing.get(o)??[]}edgesTo(o){return this.incoming.get(o)??[]}fields(o){return this.children(o,"formField")}lists(o){return this.children(o,"fieldList")}sorted(o){return[...o].sort((n,r)=>n.name.localeCompare(r.name,"en",{numeric:!0}))}groups(){return this.sorted(this.byType.get("expenseGroup")??[])}policies(){return this.sorted(this.children(this.root?.key??"","groupPolicy"))}payments(){return this.sorted(this.children(this.root?.key??"","groupPaymentType"))}attendees(){return this.sorted(this.children(this.root?.key??"","groupAttendeeType"))}allLists(){return this.sorted(this.byType.get("list")??[])}};function U(t){let o;try{o=JSON.parse(t)}catch{throw new Error("That file is not valid JSON.")}let n=o;if(!n||typeof n!="object")throw new Error("The file does not contain a JSON object.");if(!Array.isArray(n.objects))throw new Error('This is not a configuration export: it has no "objects" array.');if(!Array.isArray(n.relationships))throw new Error('This is not a configuration export: it has no "relationships" array.');if(!n.coverage||typeof n.coverage!="object")throw new Error('This is not a configuration export: it has no "coverage" section.');return n}function C(t,o,n){t.replaceChildren(),t.append(o.model?z(o,n):Y(n))}function Y(t){let o=e("section","landing");o.append(e("h1",void 0,"Configuration export viewer")),o.append(e("p","muted",'Open a package produced by "Export JSON" in Expense Group Configuration. The file is read in this page and never uploaded.'));let n=e("label","drop"),r=e("input");return r.type="file",r.accept=".json,application/json",r.addEventListener("change",()=>{let i=r.files?.[0];i&&M(i,t)}),n.append(r),n.append(e("span","drop-title","Choose a .json package")),n.append(e("span","muted","or drop one here")),n.addEventListener("dragover",i=>{i.preventDefault(),n.classList.add("over")}),n.addEventListener("dragleave",()=>n.classList.remove("over")),n.addEventListener("drop",i=>{i.preventDefault(),n.classList.remove("over");let s=i.dataTransfer?.files?.[0];s&&M(s,t)}),o.append(n),o}var w=null;async function M(t,o){w?.querySelector(".error")?.remove();try{let n=await t.text(),r=U(n),i=new P(r);o({model:i,fileName:t.name,selectedKey:i.root?.key??null,open:new Set(i.root?[i.root.key]:[])})}catch(n){if(!w)return;let r=e("div","error",n instanceof Error?n.message:String(n));r.setAttribute("role","alert"),w.prepend(r)}}function z(t,o){let n=t.model,r=e("div","workspace");r.append(_(t,o));let i=e("nav","tabs");i.setAttribute("aria-label","Views");for(let[c,a]of[["relationships","Relationships"],["tree","Tree"],["coverage","Coverage"]]){let d=e("button",t.tab===c?"tab active":"tab",a);d.type="button",d.setAttribute("aria-pressed",String(t.tab===c)),d.addEventListener("click",()=>o({tab:c})),i.append(d)}r.append(i);let s=e("div","split"),p=e("div","pane main");return t.tab==="relationships"?p.append(X(t,o)):t.tab==="tree"?p.append(ne(t,o)):p.append(re(t,o)),s.append(p),s.append(ie(t,o)),r.append(s),r}function _(t,o){let n=t.model.pkg,r=e("header","bar"),i=e("div","grow");i.append(e("p","title",t.model.root?.name??"Unknown group")),i.append(e("p","muted small",`${t.fileName} \xB7 revision ${n.collection.revision} \xB7 retrieved ${new Date(n.collection.retrievedAt).toLocaleString()}`)),r.append(i);let s=e("input","search");s.type="search",s.placeholder="Find name, code or ID",s.setAttribute("aria-label","Find configuration object"),s.value=t.query,s.addEventListener("input",()=>o({query:s.value})),r.append(s);let p=e("button","ghost","Open another");return p.type="button",p.addEventListener("click",()=>o({model:null,fileName:null,selectedKey:null,query:""})),r.append(p),r}function Q(t,o){if(!o)return!0;let n=o.toLowerCase();return t.name.toLowerCase().includes(n)||Object.values(t.sourceIds).some(r=>String(r).toLowerCase().includes(n))}function X(t,o){let n=t.model,r=e("div","stack"),i=e("nav","tabs sub"),s=[["policies","Policies",n.policies()],["payment","Payment Types",n.payments()],["attendee","Attendee Types",n.attendees()],["lists","Lists",n.allLists()]];for(let[a,d,l]of s){let f=e("button",t.category===a?"tab active":"tab",`${d} (${l.length})`);f.type="button",f.addEventListener("click",()=>o({category:a})),i.append(f)}r.append(i);let c=s.find(a=>a[0]===t.category)[2].filter(a=>Q(a,t.query));return c.length?(t.category==="policies"?r.append(Z(t,o,c)):r.append(te(t,o,c)),r):(r.append(e("p","empty",t.query?"No objects match the search.":"No objects of this kind in the package.")),r)}function Z(t,o,n){let r=t.model,i=e("table","grid");i.setAttribute("aria-label","Policies");let s=e("thead"),p=e("tr");for(let a of["Policy","Expense Types","Header Forms","Entry Forms"])p.append(e("th",void 0,a));s.append(p),i.append(s);let c=e("tbody");for(let a of n){let d=r.pkg.coverage.assignments.filter(u=>u.policyKey===a.key),l=r.edgesFrom(a.key).filter(u=>u.type==="policyReportForm").length,f=new Set(d.flatMap(u=>u.formKeys)).size,y=t.open.has(a.key),m=e("tr",a.key===t.selectedKey?"selected":""),g=e("td"),b=e("button","link caret",`${y?"\u25BE":"\u25B8"} ${a.name}`);if(b.type="button",b.setAttribute("aria-expanded",String(y)),b.addEventListener("click",()=>{let u=new Set(t.open);u.has(a.key)?u.delete(a.key):u.add(a.key),o({open:u,selectedKey:a.key})}),g.append(b),m.append(g),m.append(e("td","num",String(new Set(d.filter(u=>u.expenseTypeKey).map(u=>u.expenseTypeKey)).size))),m.append(e("td","num",String(l))),m.append(e("td","num",String(f))),c.append(m),y){let u=e("tr","expanded"),E=e("td");E.colSpan=4,E.append(ee(t,o,a)),u.append(E),c.append(u)}}return i.append(c),i}function ee(t,o,n){let r=t.model,i=r.pkg.coverage.assignments.filter(a=>a.policyKey===n.key),s=e("div","stack"),p=i.filter(a=>!a.expenseTypeKey),c=i.filter(a=>a.expenseTypeKey);for(let[a,d]of[["Report Header Forms",p],["Expense Types and Entry Forms",c]]){if(!d.length)continue;let l=e("section","stack");l.append(e("h4",void 0,`${a} (${d.length})`));let f=e("table","grid nested");f.setAttribute("aria-label",a);let y=e("thead"),m=e("tr"),g=a==="Report Header Forms"?["Header Form","Status"]:["Expense Type","Entry Form","Fields","Status"];for(let u of g)m.append(e("th",void 0,u));y.append(m),f.append(y);let b=e("tbody");for(let u of d){let E=u.expenseTypeKey?r.objects.get(u.expenseTypeKey):void 0,k=u.formKeys.length?r.objects.get(u.formKeys[0]):void 0,L=e("tr",k&&k.key===t.selectedKey?"selected":"");if(a!=="Report Header Forms"){let v=e("td");if(E){let O=e("button","link",E.name);O.type="button",O.addEventListener("click",()=>o({selectedKey:E.key})),v.append(O),v.append(e("div","mono muted tiny",Object.values(E.sourceIds).join(" \xB7 ")))}else v.append(e("span","muted","\u2014"));L.append(v)}let A=e("td");if(k){let v=e("button","link",k.name);v.type="button",v.addEventListener("click",()=>o({selectedKey:k.key})),A.append(v)}else A.append(e("span","muted",u.metadataOnly?"Form ID unavailable":"Not retrieved"));L.append(A),a!=="Report Header Forms"&&L.append(e("td","num",k?String(S(r.fields(k.key)).length):"\u2014"));let j=e("td","muted small");j.append(e("span",`badge ${u.status}`,u.status)),j.append(e("div","tiny",u.reason)),L.append(j),b.append(L)}f.append(b),l.append(f),s.append(l)}return i.length||s.append(e("p","muted small","No assignments recorded for this policy.")),s}function te(t,o,n){let r=t.model,i=t.category==="lists",s=e("table","grid");s.setAttribute("aria-label",i?"Lists":"Configuration objects");let p=e("thead"),c=e("tr");for(let d of i?["List","References","Status"]:["Name","Code / ID","Status"])c.append(e("th",void 0,d));p.append(c),s.append(p);let a=e("tbody");for(let d of n){let l=e("tr",d.key===t.selectedKey?"selected":""),f=e("td"),y=e("button","link",d.name);if(y.type="button",y.addEventListener("click",()=>o({selectedKey:d.key})),f.append(y),l.append(f),i){let m=r.edgesTo(d.key).filter(g=>g.type==="fieldList").length;l.append(e("td","num",String(m)))}else l.append(e("td","mono muted tiny",Object.values(d.sourceIds).join(" \xB7 ")));l.append(e("td","muted small",d.status)),a.append(l)}return s.append(a),s}function ne(t,o){let n=t.model,r=e("div","tree");r.setAttribute("role","tree"),r.setAttribute("aria-label","Configuration tree");let i=(s,p,c)=>{let a=e("div","tree-node");a.style.setProperty("--depth",String(p));let d=e("div","tree-row");s.key===t.selectedKey&&d.classList.add("selected");let l=oe(n,s),f=l.length>0,y=t.open.has(s.key);if(f){let g=e("button","caret",y?"\u25BE":"\u25B8");g.type="button",g.setAttribute("aria-label",`${y?"Collapse":"Expand"} ${s.name}`),g.addEventListener("click",b=>{b.stopPropagation();let u=new Set(t.open);u.has(s.key)?u.delete(s.key):u.add(s.key),o({open:u})}),d.append(g)}else d.append(e("span","caret-spacer"));let m=e("button","link grow",s.name);if(m.type="button",m.addEventListener("click",()=>o({selectedKey:s.key})),d.append(m),d.append(e("span","badge muted tiny",q[s.type]??s.type)),s.status!=="resolved"&&d.append(e("span",`badge ${s.status} tiny`,s.status)),a.append(d),f&&y){let g=e("div","tree-children");g.setAttribute("role","group");for(let b of l)i(b,p+1,g);a.append(g)}c.append(a)};return n.root?i(n.root,0,r):r.append(e("p","empty","This package has no expense group object.")),r}function oe(t,o){if(o.type==="expenseGroup")return t.policies();if(o.type==="policy"){let n=t.sorted(t.children(o.key,"policyExpenseType"));return[...t.edgesFrom(o.key).filter(i=>i.type==="policyReportForm").map(i=>t.objects.get(i.to)).filter(i=>!!i),...n]}return o.type==="expenseType"?t.edgesFrom(o.key).filter(n=>n.type==="expenseTypeEntryForm").map(n=>t.objects.get(n.to)).filter(n=>!!n):o.type==="form"?S(t.fields(o.key)):o.type==="formField"?t.lists(o.key):[]}function re(t,o){let n=t.model,r=n.pkg.coverage,i=e("div","stack"),s=e("div","counters"),p=[["Status",r.status==="partial"?"Partial":"Retrieved within scope"],["Expected assignments",String(r.expectedAssignments)],["Observed",String(r.observedAssignments)],["Metadata only",String(r.metadataOnlyAssignments)],["With v4 metadata",String(r.assignmentsWithV4Metadata)],["Confirmed current",String(r.confirmedCurrentAssignments)],["Lists known",String(r.listsKnown)],["Gaps",String(n.pkg.gaps.length)]];for(let[a,d]of p){let l=e("div","counter");l.append(e("span","muted tiny",a)),l.append(e("span","counter-value",d)),s.append(l)}i.append(s),r.requiresAdminReview&&i.append(e("p","note","Observed assignments come from sample reports and require verification against the current administrative configuration."));let c=n.pkg.gaps.filter(a=>!t.query||a.reason.toLowerCase().includes(t.query.toLowerCase())||a.stage.toLowerCase().includes(t.query.toLowerCase()));if(i.append(e("h3",void 0,`Dependency gaps (${c.length})`)),!c.length)i.append(e("p","empty",t.query?"No gaps match the search.":"No dependency gaps recorded."));else{let a=e("table","grid");a.setAttribute("aria-label","Dependency gaps");let d=e("thead"),l=e("tr");for(let y of["Stage","Reason","Retryable","Object"])l.append(e("th",void 0,y));d.append(l),a.append(d);let f=e("tbody");for(let y of c){let m=e("tr");m.append(e("td","small",y.stage)),m.append(e("td","small",y.reason)),m.append(e("td","small muted",y.retryable?"Yes":"No"));let g=e("td"),b=y.objectKey?n.objects.get(y.objectKey):void 0;if(b){let u=e("button","link",b.name);u.type="button",u.addEventListener("click",()=>o({selectedKey:b.key})),g.append(u)}else g.append(e("span","muted","\u2014"));m.append(g),f.append(m)}a.append(f),i.append(a)}return i}function ie(t,o){let n=t.model,r=e("aside","pane detail");r.setAttribute("aria-label","Object details");let i=t.selectedKey?n.objects.get(t.selectedKey):void 0;if(!i)return r.append(e("p","empty","Select an object to see its definition.")),r;let s=e("div","detail-head");if(s.append(e("span","muted tiny",q[i.type]??i.type)),s.append(e("h3",void 0,i.name)),s.append(e("span",`badge ${i.status}`,i.status)),s.append(e("p","mono muted tiny",Object.values(i.sourceIds).join(" \xB7 ")||"No source ID")),r.append(s),i.type==="form"){let p=S(n.fields(i.key)),c=n.fields(i.key).length-p.length;r.append(e("p","muted small",`${J(i)} \xB7 ${p.length} fields on the layout`)),r.append(se(n,p,c,o))}else if(i.type==="formField")r.append(ae(i,n));else{let p=n.edgesFrom(i.key).filter(a=>a.type!=="formField");if(p.length){let a=e("section","stack");a.append(e("h4",void 0,"Related configuration"));for(let d of p){let l=n.objects.get(d.to);if(!l)continue;let f=e("button","related");f.type="button",f.append(e("span","muted tiny",R[d.type]??d.type)),f.append(e("span",void 0,l.name)),f.addEventListener("click",()=>o({selectedKey:l.key})),a.append(f)}r.append(a)}let c=n.edgesTo(i.key);if(c.length){let a=e("section","stack");a.append(e("h4",void 0,"Used by"));for(let d of c.slice(0,20)){let l=n.objects.get(d.from);if(!l)continue;let f=e("button","related");f.type="button",f.append(e("span","muted tiny",R[d.type]??d.type)),f.append(e("span",void 0,l.name)),f.addEventListener("click",()=>o({selectedKey:l.key})),a.append(f)}r.append(a)}}return r.append(de(i.definition,"Definition")),r}function se(t,o,n,r){let i=e("div","table-scroll"),s=e("table","grid fields");s.setAttribute("aria-label","Form fields");let p=e("thead"),c=e("tr");for(let d of["Seq","Name","Label","ID","Control","Type","Default","Max","Req","List"])c.append(e("th",void 0,d));p.append(c),s.append(p);let a=e("tbody");for(let d of o){let l=e("tr");l.append(e("td","num",String(F(d)??"")));let f=e("td"),y=e("button","link",W(d));y.type="button",y.addEventListener("click",()=>r({selectedKey:d.key})),f.append(y),l.append(f),l.append(e("td","muted small",h(d.definition.Label??d.definition.label))),l.append(e("td","mono tiny",h(d.sourceIds.fieldId??d.definition.fieldId))),l.append(e("td","muted small",h(d.definition.controlType))),l.append(e("td","muted small",h(d.definition.dataType))),l.append(e("td","muted small",h(K(d)))),l.append(e("td","num muted small",h(d.definition.maximumLength))),l.append(e("td","muted small",N(d.definition.isRequired)));let m=e("td");for(let g of t.lists(d.key)){let b=e("button","link",g.name);b.type="button",b.addEventListener("click",()=>r({selectedKey:g.key})),m.append(b)}m.childElementCount||m.append(e("span","muted","\u2014")),l.append(m),a.append(l)}return s.append(a),i.append(s),n>0&&i.append(e("p","muted tiny",`${n} field${n===1?"":"s"} without a sequence ${n===1?"is":"are"} not shown; ${n===1?"it is":"they are"} in the package.`)),i}function ae(t,o){let n=e("section","stack");n.append(e("h4",void 0,"Field"));let r=[["Name",h(t.definition.fieldName)],["Label",h(t.definition.Label??t.definition.label)],["Field ID",h(t.sourceIds.fieldId)],["Control type",h(t.definition.controlType)],["Data type",h(t.definition.dataType)],["Default value",h(K(t))],["Max length",h(t.definition.maximumLength)],["Required",N(t.definition.isRequired)],["Sequence",h(t.definition.fieldSequence??t.definition.Sequence)],["List level",h(t.definition.listLevel)],["External list",h(t.definition.isExternalList)]],i=e("dl","fields-list");for(let[p,c]of r)c!=="\u2014"&&(i.append(e("dt","muted small",p)),i.append(e("dd","small",c)));n.append(i);let s=o.lists(t.key);return s.length&&n.append(e("p","muted small",`Bound to ${s.map(p=>p.name).join(", ")}.`)),n}function de(t,o){let n=Object.entries(t).filter(([,s])=>s!=null&&s!==""),r=e("details","definition");if(r.append(e("summary",void 0,`${o} (${n.length})`)),!n.length)return r.append(e("p","muted small","Nothing recorded.")),r;let i=e("dl","fields-list");for(let[s,p]of n)i.append(e("dt","muted small",s)),i.append(e("dd","mono tiny",h(p)));return r.append(i),r}function pe(t){w=t;let o={model:null,fileName:null,tab:"relationships",category:"policies",selectedKey:null,query:"",open:new Set},n=r=>{Object.assign(o,r),C(t,o,n)};C(t,o,n)}return V(le);})();
+"use strict";var ConcurExportViewer=(()=>{var k=Object.defineProperty;var _=Object.getOwnPropertyDescriptor;var J=Object.getOwnPropertyNames;var Y=Object.prototype.hasOwnProperty;var X=(s,e,t)=>e in s?k(s,e,{enumerable:!0,configurable:!0,writable:!0,value:t}):s[e]=t;var Q=(s,e)=>{for(var t in e)k(s,t,{get:e[t],enumerable:!0})},Z=(s,e,t,i)=>{if(e&&typeof e=="object"||typeof e=="function")for(let n of J(e))!Y.call(s,n)&&n!==t&&k(s,n,{get:()=>e[n],enumerable:!(i=_(e,n))||i.enumerable});return s};var ee=s=>Z(k({},"__esModule",{value:!0}),s);var y=(s,e,t)=>X(s,typeof e!="symbol"?e+"":e,t);var ue={};Q(ue,{mount:()=>U});function O(s){let e=s.definition.fieldSequence??s.definition.Sequence??s.definition.sequence;if(e==null||e==="")return null;let t=Number(e);return Number.isFinite(t)?t:null}function S(s){let e=s.definition.defaultValue;if(e==null||e==="")return null;if(typeof e!="object"||Array.isArray(e))return String(e);let t=e;if(t.isValid===!1)return null;let i=t.value??t.code;return i==null||i===""?null:String(i)}function te(s){return s===!0||s==="Y"||s==="true"?"Yes":s===!1||s==="N"||s==="false"?"No":"\u2014"}function C(s){let e=s.definition,t=e.Label??e.label;return{name:e.fieldName??t??s.name,label:t,fieldId:s.sourceIds.fieldId??e.fieldId??e.Id??e.id,control:e.controlType??e.ControlType,type:e.dataType??e.DataType,defaultValue:S(s),maximumLength:e.maximumLength,required:te(e.isRequired??e.required??e.Required)}}function H(s){let e=s.map(n=>({field:n,sequence:O(n)})).filter(n=>n.sequence!==null),t=n=>n.observations.some(r=>r.source.includes("v4")),i=new Map;for(let{field:n,sequence:r}of e){let a=i.get(r)??[];a.push(n),i.set(r,a)}return[...i.entries()].sort((n,r)=>n[0]-r[0]).map(([,n])=>{if(n.length===1)return n[0];let r=n.find(t)??[...n].sort((o,l)=>o.name.localeCompare(l.name))[0],a=n.filter(o=>o!==r&&!t(o)).map(o=>o.definition.Label??o.definition.label).find(Boolean);return!a||r.definition.Label?r:{...r,definition:{...r.definition,Label:a}}})}var ne=/(?:ids?|keys?|uri|url|href|link|refs?|reference|signature|hash|mapping|token|path|identifiers?)$/i,ie=/(?:code|label|spendCategoryName|parentName|fieldName)$/i,se=/^(?:sourceIds|observations|evidence|raw|metadata|identityStatus|error|errors|ExpenseTypes|attendeeTypeAdminForm|source|references|links|fieldSignature)$/i,D=/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|[a-f0-9]{32}|[\w+/=-]+\$[\w+/=$-]+|https?:\/\/|^\/api\/|^(?:expenseGroup|formField|form|policy|expenseType|paymentType|attendeeType|listItem|list):/i,oe=/(?=[a-z0-9_+/=-]{28,})(?=[a-z0-9_+/=-]*\d)[a-z0-9_+/=-]+/i,L=class{constructor(e){y(this,"identifiers",new Set);for(let t of e){this.identifiers.add(t.key.toLowerCase());for(let[i,n]of Object.entries(t.sourceIds??{}))i!=="v3Code"&&i!=="code"&&this.identifiers.add(String(n).toLowerCase())}}text(e,t="\u2014",i=!1){if(e==null||typeof e=="object")return t;if(typeof e=="boolean")return e?"Yes":"No";let n=String(e).trim();return!n||n==="<Unnamed>"||D.test(n)||oe.test(n)||!i&&this.identifiers.has(n.toLowerCase())?t:n}name(e){let t=e.definition;if(e.type==="formField"){let{name:i,label:n}=C(e);return this.text(t.fieldName??n,this.text(i,"Unnamed field"),!0)}return e.type==="form"?this.text(e.name.replace(/^Entry form metadata · /,"Field preview \xB7 "),t.formType==="reportHeader"?"Report Header Form":"Expense Entry Form"):this.text(e.name,this.text(t.name??t.Name??t.value,"Unnamed"),e.type==="expenseType"||e.type==="paymentType")}code(e){let t=e.definition,i=t.Code??t.code??t.shortCode??t.expenseTypeCode??t.attendeeTypeCode??e.sourceIds?.v3Code??e.sourceIds?.code;return e.type==="paymentType"?this.text(i??t.paymentTypeCode??t.paymentTypeId??e.sourceIds.v4??e.sourceIds.v3,"\u2014",!0):this.text(i,"\u2014",!0)}entries(e,t=""){let i=new Map;for(let[n,r]of Object.entries(e)){if(ne.test(n)&&!/^(isValid|valid)$/i.test(n)||se.test(n)||D.test(n))continue;let a=n.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,l=>l.toUpperCase()),o=t+a;if(r&&typeof r=="object"){let l=this.entries(r,o+" \xB7 ");for(let d of l)i.set(d[0].toLowerCase(),d)}else{let l=this.text(r,"",ie.test(n));l&&i.set(o.toLowerCase(),[o,l])}}return[...i.values()]}};function F(s,e,t){return Math.min(t,Math.max(e,s))}function V(s,e,t,i){return s==="ArrowLeft"?F(e-16,t,i):s==="ArrowRight"?F(e+16,t,i):s==="Home"?t:s==="End"?i:null}var E=72;function W(s,e,t){let i=Array.from(s.tHead.rows[0].cells),n=document.createElement("colgroup"),r=i.map(()=>n.appendChild(document.createElement("col")));s.prepend(n);function a(){let l=t.changes.size>0,d=0;r.forEach((u,c)=>{let h=t.changes.get(c)??t.initial[c];u.style.width=l?h+"px":"",d+=h}),s.classList.toggle("resized",l),s.style.width=l?d+"px":""}function o(l,d,u){t.changes.size||(t.initial=i.map(c=>Math.max(E,c.offsetWidth))),t.changes.set(l,F(d,E,u)),a()}i.forEach((l,d)=>{let u=Math.max(640,s.parentElement.clientWidth,t.initial[d]??0),c=document.createElement("div");c.className="column-resize",c.tabIndex=0,c.title="Drag to resize. Double-click to reset.",c.setAttribute("role","separator"),c.setAttribute("aria-label","Resize "+e[d]+" column"),c.setAttribute("aria-orientation","vertical"),c.setAttribute("aria-valuemin",String(E)),c.setAttribute("aria-valuemax",String(u));let h=()=>t.changes.get(d)??Math.max(E,l.offsetWidth),v=()=>c.setAttribute("aria-valuenow",String(h()));l.append(c),v();let b;c.onpointerdown=m=>{m.button===0&&(m.preventDefault(),c.setPointerCapture(m.pointerId),b={id:m.pointerId,x:m.clientX,width:h()})},c.onpointermove=m=>{b?.id===m.pointerId&&(o(d,b.width+m.clientX-b.x,u),v())};let f=()=>{b=void 0};c.onpointerup=f,c.onpointercancel=f,c.onlostpointercapture=f,c.ondblclick=()=>{t.changes.delete(d),a(),v()},c.onkeydown=m=>{let g=V(m.key,h(),E,u);g!==null&&(m.preventDefault(),o(d,g,u),v())},c.onfocus=v}),t.changes.size&&a()}function M(s){return{expenseTypes:new Set(s.filter(e=>e.expenseType&&!e.expenseType.definition.isCategory).map(e=>e.expenseType?.key)).size,headerForms:s.filter(e=>!e.expenseType).length,entryForms:new Set(s.filter(e=>e.expenseType&&e.form).map(e=>e.form?.key)).size}}function A({form:s,edge:e}){return!s||!Object.keys(s.sourceIds).length?"Not retrieved":e?.source==="Entries v3"||e?.source==="Reports v4"?"Used":e?.source?.includes("override")||e?.status==="partial"?"Field match only":"Not retrieved"}function j(s){let e=new Map(s.objects.map(f=>[f.key,f])),t=s.objects.find(f=>f.type==="expenseGroup"),i=new Map;for(let f of s.relationships){if(!e.has(f.to))continue;let m=i.get(f.from)??[];m.push(f),i.set(f.from,m)}let n=(f,m)=>(i.get(f)??[]).filter(g=>g.type===m),r=(f,m)=>n(f,m).map(g=>e.get(g.to)),a=f=>f.sort((m,g)=>m.name.localeCompare(g.name,"en",{numeric:!0})),o=f=>a(r(t?.key??"",f)),l=o("groupPolicy"),d=o("groupPaymentType"),u=o("groupAttendeeType"),c=f=>r(f,"formField"),h=f=>[...new Set(r(f,"fieldList"))],v=new Map,b=new Map;for(let f of l){let m=[];for(let g of n(f.key,"policyReportForm"))m.push({policy:f,form:e.get(g.to),edge:g});for(let g of a(r(f.key,"policyExpenseType"))){let T=n(g.key,"expenseTypeEntryForm").filter(w=>!w.policyKey||w.policyKey===f.key);T.length||m.push({policy:f,expenseType:g});for(let w of T)m.push({policy:f,expenseType:g,form:e.get(w.to),edge:w})}v.set(f.key,m);for(let g of m)if(g.form)for(let T of c(g.form.key))for(let w of h(T.key)){let P=b.get(w.key)??[];P.push({assignment:g,field:T}),b.set(w.key,P)}}return{root:t,objects:e,policies:l,payments:d,attendees:u,fields:c,lists:h,assignments:v,usage:b,allLists:a(s.objects.filter(f=>f.type==="list"))}}function re(s){return s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,120)}function z(s=""){return re(s).replace(/-production$/,"-prod")||"unknown"}var R={expenseGroup:"Expense group",policy:"Policy",expenseType:"Expense type",paymentType:"Payment type",attendeeType:"Attendee type",form:"Form",formField:"Form field",list:"List",listItem:"List item"},ae={groupPolicy:"Policy",groupPaymentType:"Payment type",groupAttendeeType:"Attendee type",policyExpenseType:"Expense type",policyReportForm:"Report header form",expenseTypeEntryForm:"Expense entry form",formField:"Form field",fieldList:"List binding",connectedFieldParent:"Connected field"};function p(s,e,t){let i=document.createElement(s);return e&&(i.className=e),t!==void 0&&(i.textContent=t),i}function pe(s){let e;try{e=JSON.parse(s)}catch{throw new Error("That file is not valid JSON.")}let t=e;if(!t||typeof t!="object")throw new Error("The file does not contain a JSON object.");if(!Array.isArray(t.objects))throw new Error('This is not a configuration export: it has no "objects" array.');if(!Array.isArray(t.relationships))throw new Error('This is not a configuration export: it has no "relationships" array.');if(!t.coverage||typeof t.coverage!="object")throw new Error('This is not a configuration export: it has no "coverage" section.');return t}function le(s){let e=p("section","landing");e.append(p("h1",void 0,"Configuration export viewer")),e.append(p("p","muted",'Open a package produced by "Export JSON" in Expense Group Configuration. The file is read in this page and never uploaded.'));let t=p("label","drop"),i=p("input");return i.type="file",i.accept=".json,application/json",i.addEventListener("change",()=>{let n=i.files?.[0];n&&$(n,s)}),t.append(i),t.append(p("span","drop-title","Choose a .json package")),t.append(p("span","muted","or drop one here")),t.addEventListener("dragover",n=>{n.preventDefault(),t.classList.add("over")}),t.addEventListener("dragleave",()=>t.classList.remove("over")),t.addEventListener("drop",n=>{n.preventDefault(),t.classList.remove("over");let r=n.dataTransfer?.files?.[0];r&&$(r,s)}),e.append(t),e}async function $(s,e){e.querySelector(".error")?.remove();try{let t=pe(await s.text());new q(e,t).render()}catch(t){let i=t instanceof Error&&/^(That file|The file|This is not)/.test(t.message)?t.message:"Unable to read this configuration export.",n=p("div","error",i);n.setAttribute("role","alert"),e.prepend(n)}}function U(s){s.replaceChildren(le(s))}var de=["Policies","Expense Types","Forms & Fields","Payment Types","Attendee Types","Lists"],ce=["All forms","Expense Entry Forms","Report Header Forms"];function x(s,e,t="ghost"){let i=p("button",t,s);return i.type="button",i.onclick=e,i}var fe={Expand:"M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5 M14 10l6-6 M10 14l-6 6",Restore:"M4 9h5V4 M20 9h-5V4 M4 15h5v5 M20 15h-5v5 M20 4l-5 5 M4 20l5-5",Close:"M5 5l14 14M19 5L5 19"};function G(s,e){let t=x("",e,"quick-icon"),i="http://www.w3.org/2000/svg",n=document.createElementNS(i,"svg");n.setAttribute("viewBox","0 0 24 24"),n.setAttribute("aria-hidden","true");let r=document.createElementNS(i,"path");n.append(r),t.append(n);let a=o=>{t.title=o,t.setAttribute("aria-label",o),r.setAttribute("d",fe[o])};return a(s),{node:t,update:a}}function I(s,e,t,i){let n=p("select");return n.setAttribute("aria-label",s),e.forEach(r=>n.append(p("option","",r))),n.selectedIndex=t,n.onchange=()=>i(n.selectedIndex),n}function B(s){return p("span","badge "+(s==="Used"?"used":s==="Field match only"?"match":""),s)}function K(s){let e=p("dl");for(let[t,i]of s)e.append(p("dt","",t),p("dd","",i));return e}function N(s,e=!0){let t=p("details","detail-card");return t.open=e,t.append(p("summary","",s)),t}var q=class{constructor(e,t){this.root=e;this.pkg=t;y(this,"model");y(this,"display");y(this,"pageHistory",[]);y(this,"page",{view:"Expense Types",query:""});y(this,"expanded",!1);y(this,"rows",[]);y(this,"columns",[]);y(this,"pane",p("section","pane"));y(this,"split",p("div","split"));y(this,"table",p("div","table-scroll"));y(this,"fields",new Map);y(this,"counts");y(this,"columnWidths",new Map);this.model=j(t),this.display=new L(t.objects),this.page.policy=this.model.policies[0];for(let i of t.objects.filter(n=>n.type==="form"))this.fields.set(i.key,H(this.model.fields(i.key)));this.counts={Policies:this.model.policies.length,"Expense Types":M([...this.model.assignments.values()].flat()).expenseTypes,"Forms & Fields":this.fields.size,"Payment Types":this.model.payments.length,"Attendee Types":this.model.attendees.length,Lists:this.model.allLists.length}}navigate(e,t,i){this.page.scroll=this.table.scrollTop,this.pageHistory.push(this.page),this.page={view:e,form:t,selected:i,query:"",policy:this.page.policy},this.expanded=!1,this.render()}back(){this.page=this.pageHistory.pop(),this.expanded=!1,this.render()}open(e){e.type==="form"?this.navigate("Forms & Fields",e):e.type==="list"?this.navigate("Lists",void 0,e):this.inspect(e)}link(e){return x(this.display.name(e),()=>this.open(e),"link")}render(){let{root:e}=this.model,t=p("main","workspace"),i=p("header","bar"),n=p("div","grow");n.append(p("div","muted small","Expense Group Configuration"),p("h1","",e?this.display.name(e):"Expense group")),i.append(n,p("span","environment",z(this.pkg.source?.entityId))),e&&i.append(x("Group details",()=>this.inspect(e),"ghost primary")),i.append(x("Open another",()=>U(this.root)));let r=p("nav","tabs");r.setAttribute("aria-label","Configuration");for(let o of de){let l=x(`${o} (${this.counts[o]})`,()=>{this.pageHistory.length=0,this.page={view:o,policy:this.page.policy,query:""},this.expanded=!1,this.render()},"tab");l.setAttribute("aria-pressed",String(o===this.page.view)),r.append(l)}let a=p("details","more");a.append(p("summary","","Run details"),x("Tree",()=>this.navigate("Tree")),x("Coverage",()=>this.navigate("Coverage"))),r.append(a),this.split=p("div","split"),this.pane=p("section","pane"),this.table=p("div","table-scroll"),this.table.tabIndex=0,this.split.append(this.pane),t.append(i,r,this.split),this.root.replaceChildren(t),this.rows=[],this.renderPane(),this.inspect(this.page.selected),this.table.scrollTop=this.page.scroll??0}renderPane(){let e=this.page,t=p("div","toolbar");this.pageHistory.length&&t.append(x("Back",()=>this.back(),"ghost primary"));let i=e.form?this.display.name(e.form):e.view;if(t.append(p("h2","grow",i)),this.pane.append(t,this.table),e.view==="Coverage"){this.coverage();return}if(e.view==="Tree"){this.tree();return}if(e.view==="Expense Types"){let r=this.model.policies;r.length>1&&t.append(I("Policy",r.map(o=>this.display.name(o)),r.indexOf(e.policy),o=>{e.policy=r[o],this.refresh()}));let a=["All form statuses","Used","Field match only","Not retrieved"];t.append(I("Filter by form status",a,a.indexOf(e.status??a[0]),o=>{e.status=o?a[o]:void 0,this.refresh()}))}if(e.view==="Forms & Fields"&&!e.form){let r=[void 0,"expenseEntry","reportHeader"];t.append(I("Form type",ce,r.indexOf(e.formType),a=>{e.formType=r[a],this.refresh()}))}let n=p("input","search");if(n.type="search",n.placeholder=e.form?"Search fields":["Policies","Lists","Forms & Fields"].includes(e.view)?"Search name":"Search name or code",n.setAttribute("aria-label","Search "+(e.form?"fields":e.view)),n.value=e.query,n.oninput=()=>{e.query=n.value,this.refresh()},t.append(n),e.form){let r=p("div","form-info");r.append(p("span","muted",e.form.definition.formType==="reportHeader"?"Header form":"Entry form"),x("Form details",()=>this.inspect(e.form),"ghost primary")),t.after(r)}this.renderRows()}refresh(){this.renderRows(),this.table.scrollTop=0,this.inspect(void 0)}expenseRow(e){let t=e.expenseType,i=this.display;return{object:t,values:[i.name(t),i.code(t),i.text(t.definition.spendCategoryName,"\u2014",!0),i.text(t.definition.parentName,"\u2014",!0),e.form?this.display.name(e.form):"\u2014",A(e)],links:e.form?{4:[e.form]}:{}}}fieldRow(e){let t=C(e),i=this.model.lists(e.key),n=r=>this.display.text(r,"\u2014",!0);return{object:e,values:[n(O(e)),this.display.name(e),n(t.label),n(t.fieldId),n(t.control),n(t.type),n(t.defaultValue),n(t.maximumLength),t.required,i.map(r=>this.display.name(r)).join(", ")||(e.definition.isExternalList===!0?"External list":"\u2014")],links:i.length?{9:i}:{}}}getRows(){let{view:e,policy:t,form:i,status:n}=this.page;return e==="Expense Types"?(this.columns=["Name","Code","Category","Parent","Entry Form","Form Status"],(this.model.assignments.get(t?.key??"")??[]).filter(a=>a.expenseType&&a.expenseType.definition.isCategory!==!0&&(!n||A(a)===n)).map(a=>this.expenseRow(a))):i?(this.columns=["Seq","Name","Label","Field ID","Control","Type","Default Value","Max Length","Required","List Name"],(this.fields.get(i.key)??[]).map(a=>this.fieldRow(a))):e==="Forms & Fields"?(this.columns=["Name","Form Type"],this.pkg.objects.filter(a=>a.type==="form"&&(!this.page.formType||(a.definition.formType??"expenseEntry")===this.page.formType)).map(a=>({object:a,values:[this.display.name(a),a.definition.formType==="reportHeader"?"Header":"Entry"]}))):e==="Policies"?(this.columns=["Name","Expense Types","Header Forms","Entry Forms"],this.model.policies.map(a=>{let o=M(this.model.assignments.get(a.key)??[]);return{object:a,values:[this.display.name(a),String(o.expenseTypes),String(o.headerForms),String(o.entryForms)]}})):e==="Lists"?(this.columns=["Name","Levels","References"],this.model.allLists.map(a=>({object:a,values:[this.display.name(a),this.display.text(a.definition.levelCount),String(this.model.usage.get(a.key)?.length??0)]}))):(this.columns=["Name","Code"],(e==="Payment Types"?this.model.payments:this.model.attendees).map(a=>({object:a,values:[this.display.name(a),this.display.code(a)]})))}renderRows(){let e=this.page,t=e.query.trim().toLowerCase(),i=e.sort??0;this.rows=this.getRows().filter(d=>d.values.some(u=>u.toLowerCase().includes(t))).sort((d,u)=>d.values[i].localeCompare(u.values[i],"en",{numeric:!0})*(e.descending?-1:1));let n=p("table"),r=n.createTHead().insertRow();this.columns.forEach((d,u)=>{let c=p("th");c.scope="col",u===i&&c.setAttribute("aria-sort",e.descending?"descending":"ascending"),c.append(x(d,()=>{e.descending=e.sort===u&&!e.descending,e.sort=u,this.renderRows(),this.inspect(e.selected),this.table.querySelectorAll("th button")[u]?.focus()},"sort")),r.append(c)});let a=n.createTBody();for(let d of this.rows){let u=a.insertRow();d.values.forEach((c,h)=>{let v=u.insertCell();["Code","Field ID"].includes(this.columns[h])&&(v.className="code");let b=d.links?.[h]??(this.columns[h]==="Name"?[d.object]:void 0);b?v.append(...b.map(f=>this.link(f))):this.columns[h]==="Form Status"?v.append(B(c)):v.textContent=c})}this.table.replaceChildren(n);let o=e.form?"Fields":e.view,l=this.columnWidths.get(o)??{initial:[],changes:new Map};this.columnWidths.set(o,l),W(n,this.columns,l),this.rows.length||this.table.append(p("p","empty","No matching records"))}inspect(e){this.page.selected=e,this.split.querySelector("aside")?.remove();let t=[...new Set(this.rows.map(c=>c.object))],i=e?t.indexOf(e):-1,n=this.table.querySelectorAll("tbody tr");if(n.forEach((c,h)=>c.classList.toggle("selected",this.rows[h].object===e)),e||(this.expanded=!1),this.split.classList.toggle("with-detail",!!e),this.split.classList.toggle("expanded",this.expanded),!e)return;let r=p("aside","pane"),a=p("div","toolbar");if(a.append(p("strong","grow","Quick View")),i>=0){let c=x("\u2039",()=>this.inspect(t[i-1])),h=x("\u203A",()=>this.inspect(t[i+1]));c.setAttribute("aria-label","Previous"),h.setAttribute("aria-label","Next"),c.disabled=i===0,h.disabled=i===t.length-1,a.append(c,p("span","muted",i+1+" / "+t.length),h)}let o=G(this.expanded?"Restore":"Expand",()=>{this.expanded=!this.expanded,this.split.classList.toggle("expanded",this.expanded),o.update(this.expanded?"Restore":"Expand")});o.node.classList.add("quick-expand");let l=G("Close",()=>this.inspect(void 0));a.append(o.node,l.node);let d=p("div","detail-scroll"),u=p("header","detail-title");u.append(p("div","muted small",R[e.type]),p("h2","",this.display.name(e))),d.append(u),this.details(d,e),r.append(a,d),this.split.append(r),i>=0&&!this.expanded&&n[this.rows.findIndex(h=>h.object===e)]?.scrollIntoView?.({block:"nearest",inline:"nearest"})}details(e,t){let i=t.definition,n=this.display.entries(i).filter(([o,l])=>(t.type==="policy"||t.type==="attendeeType")&&o==="Status"||t.type==="formField"&&o.startsWith("Default Value")?!1:!o.endsWith("Name")||l!==this.display.name(t));if(t.type==="formField"){let o=this.display.text(C(t).fieldId,"",!0);o&&n.unshift(["Field ID",o]);let l=this.display.text(S(t),"",!0);l&&n.unshift(["Default value",l])}if(t.type==="paymentType"&&!n.some(([o])=>o==="Code")&&n.unshift(["Code",this.display.code(t)]),n.length){let o=N("Details");o.append(K(n)),e.append(o)}let r=N("Relationships"),a=this.pkg.relationships.filter(o=>o.from===t.key||o.to===t.key);for(let o of a){let l=o.from===t.key,d=this.model.objects.get(l?o.to:o.from);if(!d||o.type==="formField"&&l||t.type==="expenseType"&&o.policyKey&&o.policyKey!==this.page.policy?.key||o.type==="listItemMembership"&&l)continue;let u=p("div","association");u.append(p("span","muted",l?ae[o.type]??R[d.type]:R[d.type]),this.link(d)),o.type==="expenseTypeEntryForm"&&u.append(B(A({policy:this.page.policy,form:l?d:t,edge:o}))),r.append(u)}if(r.childElementCount>1&&e.append(r),t.type==="list"){let o=this.pkg.relationships.filter(l=>l.from===t.key&&l.type==="listItemMembership").map(l=>this.model.objects.get(l.to)).filter(l=>!!l);if(o.length){let l=N("List items ("+o.length+")",!1);l.ontoggle=()=>{if(!(!l.open||l.childElementCount>1))for(let d of o){let u=p("div","association");u.append(p("span","muted",this.display.code(d)),this.link(d)),l.append(u)}},e.append(l)}}}coverage(){let{coverage:e,gaps:t}=this.pkg;this.table.append(K([["Status",this.display.text(e.status)],["Expected assignments",this.display.text(e.expectedAssignments)],["Observed assignments",this.display.text(e.observedAssignments)],["Gaps",String(t?.length??0)]]));for(let i of t??[]){let n=p("div","association"),r=this.model.objects.get(i.objectKey??"");n.append(p("span","muted",this.display.text(i.stage))),r&&n.append(this.link(r)),this.table.append(n)}}tree(){let e=p("div","tree");e.setAttribute("role","tree");let t=(i,n,r)=>{if(r.has(n.key))return;let a=this.pkg.relationships.filter(d=>d.from===n.key&&!d.type.startsWith("listItem")).map(d=>this.model.objects.get(d.to)).filter(d=>!!d),o=p("details"),l=p("summary","",this.display.name(n));o.append(l,x("Details",()=>this.inspect(n))),o.ontoggle=()=>{if(!(!o.open||o.childElementCount>2))for(let d of a)t(o,d,new Set(r).add(n.key))},i.append(o)};this.model.root&&t(e,this.model.root,new Set),this.table.append(e)}};return ee(ue);})();
 
 ConcurExportViewer.mount(document.getElementById('viewer'));
 </script>

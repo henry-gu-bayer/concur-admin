@@ -17,8 +17,10 @@ import { Input } from './ui/Input';
  * Saved on the server (`data/<entityId>/settings.json`), so the choice survives
  * a reload and is shared by every browser pointed at this local server.
  */
+type NumericKey = 'lookbackDays' | 'maxReports' | 'maxRequests';
 export function SettingsView() {
   const entityId = getActiveEntityId();
+  const [drafts, setDrafts] = useState<Partial<Record<NumericKey, string>>>({});
   const [settings, setSettings] = useState<RetrievalSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,6 +28,7 @@ export function SettingsView() {
 
   useEffect(() => {
     let cancelled = false;
+    setDrafts({});
     setSettings(null);
     setError(null);
     void getRetrievalSettings()
@@ -39,16 +42,10 @@ export function SettingsView() {
     setSettings(previous => previous ? { ...previous, [key]: value } : previous);
   };
 
-  /**
-   * A number field mid-edit is often empty. Writing that through as `Number('')`
-   * would store 0, which then fails the range check and silently becomes the
-   * default; keep the previous value instead and let the operator finish typing.
-   */
-  const updateNumber = (key: 'lookbackDays' | 'maxReports' | 'maxRequests', raw: string) => {
-    if (raw.trim() === '') return;
-    const numeric = Number(raw);
-    if (!Number.isFinite(numeric)) return;
-    update(key, numeric);
+  // Keep the edit as text until Save so an empty input stays empty while typing.
+  const updateNumber = (key: NumericKey, raw: string) => {
+    setSaved(false);
+    setDrafts(previous => ({ ...previous, [key]: raw }));
   };
 
   /**
@@ -61,6 +58,7 @@ export function SettingsView() {
     setError(null);
     try {
       const defaults = await saveRetrievalSettings({} as RetrievalSettings);
+      setDrafts({});
       setSettings(defaults);
       setSaved(false);
     } catch (err) {
@@ -72,10 +70,20 @@ export function SettingsView() {
 
   const save = async () => {
     if (!settings) return;
+    const next = { ...settings };
+    for (const [key, label, , min, max] of numbers) {
+      const value = Number(drafts[key] ?? settings[key]);
+      if (!Number.isInteger(value) || value < min || value > max) {
+        setError(label + ' must be a whole number from ' + min + ' to ' + max + '.');
+        return;
+      }
+      next[key] = value;
+    }
     setBusy(true);
     setError(null);
     try {
-      setSettings(await saveRetrievalSettings(settings));
+      setSettings(await saveRetrievalSettings({ ...next, listItems: false }));
+      setDrafts({});
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -87,7 +95,6 @@ export function SettingsView() {
   if (error && !settings) return <p role="alert" className="rounded-md border border-destructive/30 p-3 text-xs text-destructive">{error}</p>;
   if (!settings) return <p role="status" className="text-xs text-muted-foreground">Loading settings…</p>;
 
-  type NumericKey = 'lookbackDays' | 'maxReports' | 'maxRequests';
   const numbers: Array<[NumericKey, string, string, number, number]> = [
     ['lookbackDays', 'Report lookback (days)', 'How far back the report search looks for a sample.', 1, 3650],
     ['maxReports', 'Maximum reports', 'Cap on how many reports one run inspects.', 1, 5000],
@@ -108,7 +115,8 @@ export function SettingsView() {
         <Input
           id={`setting-${key}`}
           type="number" min={min} max={max}
-          value={settings[key] as number}
+          value={drafts[key] ?? settings[key]}
+          disabled={busy}
           onChange={event => updateNumber(key, event.target.value)}
         />
         <span className="block text-muted-foreground">{hint}</span>
@@ -132,13 +140,7 @@ export function SettingsView() {
           <span className="block text-muted-foreground">Use approved reports as evidence of each expense type's entry form.</span>
         </label>
       </div>
-      <div className="flex items-start gap-2">
-        <input id="setting-list-items" type="checkbox" className="mt-0.5" checked={settings.listItems} onChange={event => update('listItems', event.target.checked)}/>
-        <label htmlFor="setting-list-items">
-          <span className="block font-medium">Include list items</span>
-          <span className="block text-muted-foreground">Retrieve every item of each referenced list, not just its definition. A single list can hold hundreds of thousands of items.</span>
-        </label>
-      </div>
+      <p className="text-xs text-muted-foreground">To retrieve items, select a list in Configuration Export and choose Download items.</p>
     </div>
 
     {error && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-xs text-destructive">{error}</p>}

@@ -94,7 +94,7 @@ export function reconcileReportPolicy(graph: ConfigGraph, v3Id: string, v4Id: st
     target.formKeys = [...new Set([...target.formKeys, ...row.formKeys])];
     target.observedFormKeys = [...new Set([...(target.observedFormKeys ?? []), ...(row.observedFormKeys ?? [])])];
     target.metadataOnly = !target.observedFormKeys.length && Boolean(target.formKeys.length);
-    if (target.formKeys.length) { target.status = target.formKeys.length > 1 ? 'conflict' : 'partial'; target.reason = 'Observed in report; current assignment requires verification'; }
+    if (target.formKeys.length) { target.status = target.formKeys.length > 1 ? 'conflict' : 'partial'; target.reason = 'Retrieved from report. Check the current assignment manually in Concur.'; }
     delete graph.assignments[key];
   }
   delete graph.gaps[`mapping:${v4.key}`];
@@ -182,7 +182,7 @@ export function observeForm(graph: ConfigGraph, entry: ConfigAssignment, formId:
   if (!entry.observedFormKeys.includes(key)) entry.observedFormKeys.push(key);
   entry.metadataOnly = false;
   entry.status = entry.observedFormKeys.length > 1 ? 'conflict' : 'partial';
-  entry.reason = entry.observedFormKeys.length > 1 ? 'Multiple forms observed for this assignment' : 'Observed in report; current assignment requires verification';
+  entry.reason = entry.observedFormKeys.length > 1 ? 'Multiple forms observed for this assignment' : 'Retrieved from report. Check the current assignment manually in Concur.';
   addEdge(graph, entry.expenseTypeKey ?? entry.policyKey, key, entry.expenseTypeKey ? 'expenseTypeEntryForm' : 'policyReportForm', source, 'partial', entry.policyKey);
   return form;
 }
