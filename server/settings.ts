@@ -27,7 +27,7 @@ export interface RetrievalSettings {
   candidateCountry: string;
   /** Search approved reports for form evidence at all. */
   scanReports: boolean;
-  /** Also retrieve each list's items, not just its definition. */
+  /** Legacy preference kept for older clients. Item retrieval is now requested per list. */
   listItems: boolean;
 }
 
@@ -36,7 +36,7 @@ export interface RetrievalSettings {
  * changes where they are edited, not what a run does.
  */
 export const DEFAULT_RETRIEVAL_SETTINGS: RetrievalSettings = {
-  lookbackDays: 90,
+  lookbackDays: 500,
   maxReports: 100,
   maxRequests: 10_000,
   candidateCountry: '',

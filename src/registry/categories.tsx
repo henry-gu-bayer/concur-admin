@@ -124,7 +124,7 @@ export const categories: CategoryDescriptor[] = [
     label: 'Settings',
     group: 'Operations',
     summary: 'Adjust the parameters retrieval runs with.',
-    description: 'Retrieval scope for configuration export: report lookback, report and request limits, report country, and whether to include list items. Saved on the server and used as the default for every run.',
+    description: 'Retrieval scope for configuration export: report lookback, report and request limits, and report country. Retrieve items separately for each list in Configuration Export. Saved on the server and used as the default for every run.',
     icon: icons.settings,
     sidebarFooter: true,
     render: () => <SettingsView />,

@@ -2,11 +2,12 @@ import { cleanup, render, screen, within, waitFor } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { relationshipsOf } from './configurationRelationshipsModel';
-import { ConfigurationExportView, configurationFileName } from './ConfigurationExportView';
+import { configurationFileName } from '../shared/configurationFileName';
+import { ConfigurationExportView } from './ConfigurationExportView';
 import type { ConfigExportView, ConfigObject, ConfigObjectType } from '../configurationExportTypes';
 
-const { getExportGroups, getExportRuns, getExportRun, downloadConfiguration, getRetrievalSettings } = vi.hoisted(() => ({ getExportGroups: vi.fn(), getExportRuns: vi.fn(), getExportRun: vi.fn(), downloadConfiguration: vi.fn(), getRetrievalSettings: vi.fn() }));
-vi.mock('../api/configurationExportApi', () => ({ getExportGroups, getExportRuns, getExportRun, downloadConfiguration, changeExportRun: vi.fn(), startExportRun: vi.fn(), getExportListItems: vi.fn(async () => ({ items: [], total: 0 })) }));
+const { getExportGroups, getExportRuns, getExportRun, downloadConfiguration, getRetrievalSettings, startExportRun, changeExportRun, retrieveExportItems } = vi.hoisted(() => ({ getExportGroups: vi.fn(), getExportRuns: vi.fn(), getExportRun: vi.fn(), downloadConfiguration: vi.fn(), getRetrievalSettings: vi.fn(), startExportRun: vi.fn(), changeExportRun: vi.fn(), retrieveExportItems: vi.fn() }));
+vi.mock('../api/configurationExportApi', () => ({ getExportGroups, getExportRuns, getExportRun, downloadConfiguration, changeExportRun, startExportRun, retrieveExportItems, getExportListItems: vi.fn(async () => ({ items: [], total: 0 })) }));
 // The retrieval scope lives on the Settings page now; the export reads it as a default.
 vi.mock('../api/settingsApi', () => ({ getRetrievalSettings, saveRetrievalSettings: vi.fn() }));
 const object = (key: string, type: ConfigObjectType, name: string): ConfigObject => ({ key, type, name, sourceIds: { v4: key }, definition: {}, observations: [], status: 'resolved' });
@@ -37,28 +38,85 @@ beforeEach(() => {
 afterEach(cleanup);
 describe('configurationFileName', () => {
   it('slugs the group name and appends the start date', () => {
-    expect(configurationFileName('Bayer Austria', '2026-12-24T00:00:00Z')).toBe('bayer-austria-2026-12-24.json');
+    expect(configurationFileName('Bayer Austria', '2026-12-24T00:00:00Z', 'us-uat')).toBe('bayer-austria-us-uat-2026-12-24.json');
+  });
+
+  it.each([
+    ['us-production', 'us-prod'], ['eu-production', 'eu-prod'], ['eu-uat', 'eu-uat'],
+    ['custom / test', 'custom-test'],
+  ])('includes the environment for %s', (id, label) => {
+    expect(configurationFileName('Bayer Austria', '2026-12-24', id)).toBe(`bayer-austria-${label}-2026-12-24.json`);
   });
 
   it('keeps a name a filesystem can store', () => {
     // The catalogue really contains these; a name with a rejected character
     // makes the browser drop the download without telling the operator.
-    expect(configurationFileName('*Global', '2026-12-30T00:00:00Z')).toBe('global-2026-12-30.json');
-    expect(configurationFileName('\t Bayer Pharma Chemicals', '2026-12-30T00:00:00Z')).toBe('bayer-pharma-chemicals-2026-12-30.json');
-    expect(configurationFileName('A/B: C?', '2026-12-30T00:00:00Z')).toBe('a-b-c-2026-12-30.json');
+    expect(configurationFileName('*Global', '2026-12-30T00:00:00Z', 'us-uat')).toBe('global-us-uat-2026-12-30.json');
+    expect(configurationFileName('\t Bayer Pharma Chemicals', '2026-12-30T00:00:00Z', 'us-uat')).toBe('bayer-pharma-chemicals-us-uat-2026-12-30.json');
+    expect(configurationFileName('A/B: C?', '2026-12-30T00:00:00Z', 'us-uat')).toBe('a-b-c-us-uat-2026-12-30.json');
   });
 
   it('collapses punctuation runs instead of leaving doubled dashes', () => {
-    expect(configurationFileName('Bayer  -  Austria', '2026-12-30T00:00:00Z')).toBe('bayer-austria-2026-12-30.json');
-    expect(configurationFileName('Bayer Austria. ', '2026-12-30T00:00:00Z')).toBe('bayer-austria-2026-12-30.json');
+    expect(configurationFileName('Bayer  -  Austria', '2026-12-30T00:00:00Z', 'us-uat')).toBe('bayer-austria-us-uat-2026-12-30.json');
+    expect(configurationFileName('Bayer Austria. ', '2026-12-30T00:00:00Z', 'us-uat')).toBe('bayer-austria-us-uat-2026-12-30.json');
   });
 
   it('falls back to a usable name when nothing alphanumeric remains', () => {
-    expect(configurationFileName('   ', '2026-12-30T00:00:00Z')).toBe('configuration-2026-12-30.json');
-    expect(configurationFileName('***', '2026-12-30T00:00:00Z')).toBe('configuration-2026-12-30.json');
+    expect(configurationFileName('   ', '2026-12-30T00:00:00Z', 'us-uat')).toBe('configuration-us-uat-2026-12-30.json');
+    expect(configurationFileName('***', '2026-12-30T00:00:00Z', 'us-uat')).toBe('configuration-us-uat-2026-12-30.json');
   });
 });
 describe('Configuration Export workspace', () => {
+  it('uses current settings for refresh and keeps the saved scope for resume', async () => {
+    const user = userEvent.setup();
+    const paused = { ...run, state: 'paused', pending: 2, itemTasks: 2, options: { ...run.options, maxRequests: 60000 } };
+    getExportRuns.mockResolvedValue({ runs: [paused] });
+    getExportRun.mockResolvedValue(paused);
+    changeExportRun.mockResolvedValue(paused);
+    startExportRun.mockResolvedValue(run);
+    getRetrievalSettings.mockResolvedValue({ lookbackDays: 500, maxReports: 40, maxRequests: 10000, candidateCountry: '', scanReports: true, listItems: true });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Expense group' }), 'g');
+    await user.click(await screen.findByRole('button', { name: 'Resume' }));
+    expect(changeExportRun).toHaveBeenCalledWith('us-uat', 'run', 'resume', {});
+    await user.click(screen.getByRole('button', { name: 'Skip remaining list items' }));
+    expect(changeExportRun).toHaveBeenCalledWith('us-uat', 'run', 'skip-items', {});
+    await user.click(screen.getByRole('button', { name: 'Refresh from API' }));
+    expect(startExportRun).toHaveBeenCalledWith('us-uat', expect.objectContaining({
+      refresh: true, lookbackDays: 500, maxReports: 40, candidateCountry: 'AT', listItems: false,
+    }));
+  });
+
+  it('recalculates the country hint when the group changes', async () => {
+    const user = userEvent.setup();
+    getExportGroups.mockResolvedValue({ groups: [{ id: 'g', name: 'Bayer Austria' }, { id: 'd', name: 'Bayer Germany' }] });
+    getExportRuns.mockResolvedValue({ runs: [] });
+    getRetrievalSettings.mockResolvedValue({ ...run.options, candidateCountry: '' });
+    render(<ConfigurationExportView entityId="us-uat" />);
+    const select = await screen.findByRole('combobox', { name: 'Expense group' });
+    await user.selectOptions(select, 'g');
+    expect(await screen.findByTitle(/Approved reports · AT/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Change expense group' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'd');
+    expect(await screen.findByTitle(/Approved reports · DE/)).toBeVisible();
+  });
+
+  it('offers saved pages or a fresh download for the selected list', async () => {
+    const user = userEvent.setup();
+    const partialList = { ...run, itemSources: { list: { complete: false, current: true, updatedAt: run.updatedAt } } };
+    getExportRun.mockResolvedValue(partialList);
+    retrieveExportItems.mockResolvedValue(partialList);
+    render(<ConfigurationExportView entityId="us-uat" />);
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Expense group' }), 'g');
+    const graph = await screen.findByLabelText('Configuration relationships');
+    await user.click(within(graph).getByRole('tab', { name: /Lists/ }));
+    await user.click(within(graph).getByRole('button', { name: /Cost Centers/ }));
+    const inspector = screen.getByLabelText('Configuration object details');
+    expect(within(inspector).getByText('List definition · Complete')).toBeVisible();
+    expect(within(inspector).getByRole('button', { name: 'Download from API' })).toBeEnabled();
+    await user.click(within(inspector).getByRole('button', { name: 'Continue saved items' }));
+    expect(retrieveExportItems).toHaveBeenCalledWith('us-uat', 'run', 'list', 'saved', 10000);
+  });
   it('states the scope a run would use, reading it from the saved settings', async () => {
     // The controls live on the Settings page and the scope moved into the
     // collapsed toolbar's tooltip, so it costs no text row.
@@ -68,7 +126,7 @@ describe('Configuration Export workspace', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Expense group' }), 'g');
     const scope = await screen.findByTitle(/Approved reports · DE · modified within 30 days/);
     expect(scope).toHaveAttribute('title', expect.stringContaining('up to 50 reports and 2,000 requests'));
-    expect(scope).toHaveAttribute('title', expect.stringContaining('including list items'));
+    expect(scope).toHaveAttribute('title', expect.stringContaining('definitions only'));
     // The old inline disclosure is gone.
     expect(screen.queryByText('Retrieval options')).not.toBeInTheDocument();
   });
@@ -101,14 +159,17 @@ describe('Configuration Export workspace', () => {
   it('groups object types and connects the selected expense type to its own entry form', async () => {
     const user = userEvent.setup();
     getExportRun.mockResolvedValue({ ...run,
-      objects: [...run.objects, object('cash', 'paymentType', 'Cash'), object('guest', 'attendeeType', 'Business Guest'), object('hotel', 'expenseType', 'Hotel'), object('mileage', 'expenseType', 'Mileage'), object('hotel-form', 'form', 'Hotel Entry'), object('mileage-form', 'form', 'Mileage Entry')],
+      objects: [...run.objects, object('cash', 'paymentType', 'Cash'), object('guest', 'attendeeType', 'Business Guest'),
+        { ...object('hotel', 'expenseType', 'Hotel'), definition: { spendCategoryName: 'Lodging', parentName: 'Accommodation' } },
+        { ...object('mileage', 'expenseType', 'Mileage'), definition: { spendCategoryName: 'Travel' } },
+        object('hotel-form', 'form', 'Hotel Entry'), object('mileage-form', 'form', 'Mileage Entry')],
       relationships: [...run.relationships,
         { from: 'group', to: 'cash', type: 'groupPaymentType', status: 'resolved' },
         { from: 'group', to: 'guest', type: 'groupAttendeeType', status: 'resolved' },
         { from: 'policy', to: 'hotel', type: 'policyExpenseType', status: 'resolved' },
         { from: 'policy', to: 'mileage', type: 'policyExpenseType', status: 'resolved' },
-        { from: 'hotel', to: 'hotel-form', type: 'expenseTypeEntryForm', policyKey: 'policy', status: 'partial' },
-        { from: 'mileage', to: 'mileage-form', type: 'expenseTypeEntryForm', policyKey: 'policy', status: 'resolved' },
+        { from: 'hotel', to: 'hotel-form', type: 'expenseTypeEntryForm', policyKey: 'policy', status: 'partial', source: 'Entries v3' },
+        { from: 'mileage', to: 'hotel-form', type: 'expenseTypeEntryForm', policyKey: 'policy', status: 'partial', source: 'Expense Form Fields v4 expense-type override' },
       ],
     });
     render(<ConfigurationExportView entityId="us-uat" />);
@@ -116,22 +177,67 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('tab', { name: /Payment Types/ }));
-    expect(graph.getByRole('button', { name: /Cash/ })).toBeVisible();
+    expect(within(graph.getByRole('table', { name: 'Payment Types' })).getByRole('button', { name: /Cash/ })).toBeVisible();
     await user.click(graph.getByRole('tab', { name: /Attendee Types/ }));
-    expect(graph.getByRole('button', { name: /Business Guest/ })).toBeVisible();
-    await user.click(graph.getByRole('tab', { name: /Policies/ }));
+    expect(within(graph.getByRole('table', { name: 'Attendee Types' })).getByRole('button', { name: /Business Guest/ })).toBeVisible();
+    await user.click(graph.getByRole('tab', { name: 'Expense Types (2)' }));
     const entries = within(graph.getByRole('table', { name: 'Expense Types and Entry Forms' }));
-    const hotel = within(entries.getByRole('row', { name: /Hotel Entry/ }));
+    const hotel = within(entries.getByRole('button', { name: 'Hotel' }).closest('tr')!);
+    expect(hotel.getByText('Used')).toBeVisible();
+    expect(entries.getByRole('button', { name: 'Mileage' }).closest('tr')).toHaveTextContent('Field match only');
     expect(hotel.getByRole('button', { name: 'Hotel' })).toBeVisible();
-    // Clicking the form name opens its field layout in a dialog; the table row
-    // itself no longer expands.
+    expect(entries.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Name ↑', 'Code', 'Entry Form', 'Form Status']);
+    expect(hotel.getAllByRole('cell')[0]).toHaveTextContent('Lodging · Accommodation');
+    expect(entries.getByRole('button', { name: 'Mileage' }).closest('td')).toHaveTextContent(/^MileageTravel$/);
+    // The form name opens the group-scoped field page.
+    expect(entries.queryByRole('columnheader', { name: 'Fields' })).not.toBeInTheDocument();
+    expect(entries.getByRole('columnheader', { name: 'Form Status' })).toBeVisible();
+    expect(entries.getByRole('columnheader', { name: 'Code' })).toBeVisible();
+    expect(entries.queryByText('hotel-form')).not.toBeInTheDocument();
+    await user.click(hotel.getByRole('button', { name: 'Hotel' }));
+    const quick = within(screen.getByRole('complementary', { name: 'Expense type quick view' }));
+    expect(hotel.getAllByRole('cell')[0]).toHaveTextContent('Lodging · Accommodation');
+    expect(quick.getByRole('table', { name: 'Policy configuration' })).toHaveTextContent('Austria Policy');
+    expect(quick.getByText('Retrieved from report')).toBeVisible();
+    await user.click(quick.getByText('Details'));
+    expect(quick.getByText('Lodging')).not.toBeVisible();
+    expect(quick.getByRole('table', { name: 'Policy configuration' })).toBeVisible();
+    await user.click(quick.getByText('Details'));
+    expect(quick.getByText('Lodging')).toBeVisible();
+    expect(quick.getByText('1 / 2')).toBeVisible();
+    await user.click(quick.getByRole('button', { name: 'Next expense type' }));
+    expect(quick.getByRole('heading', { name: 'Mileage' })).toBeVisible();
+    await user.click(quick.getByRole('button', { name: 'Previous expense type' }));
+    await user.click(quick.getByRole('button', { name: 'Expand quick view' }));
+    expect(quick.getByRole('button', { name: 'Restore split view' })).toBeVisible();
+    await user.click(quick.getByRole('button', { name: 'Restore split view' }));
     await user.click(hotel.getByRole('button', { name: /Hotel Entry/ }));
-    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const dialog = screen.getByRole('region', { name: /Expense Entry Form/ });
     expect(within(dialog).getByText('Hotel Entry')).toBeVisible();
-    // The dialog has two close affordances (the header X and the footer button);
-    // the footer one is the labelled action.
-    await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).pop()!);
-    expect(screen.queryByRole('dialog', { name: /Expense Entry Form/ })).not.toBeInTheDocument();
+    expect(within(dialog).getByText('v4 ID hotel-form')).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Back to expense types' }));
+    expect(screen.queryByRole('region', { name: /Expense Entry Form/ })).not.toBeInTheDocument();
+    expect(quick.getByRole('heading', { name: 'Hotel' })).toBeVisible();
+    await user.click(quick.getByRole('button', { name: 'Close quick view' }));
+    expect(screen.queryByLabelText('Expense type quick view')).not.toBeInTheDocument();
+    await user.selectOptions(graph.getByRole('combobox', { name: 'Filter by form status' }), 'Used');
+    expect(entries.queryByRole('button', { name: 'Mileage' })).not.toBeInTheDocument();
+    await user.click(hotel.getByRole('button', { name: 'Hotel' }));
+    expect(screen.getByRole('button', { name: 'Next expense type' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Coverage' }));
+    const details = within(screen.getByRole('dialog', { name: 'Run details' }));
+    expect(details.getByRole('tab', { name: 'Coverage' })).toHaveAttribute('aria-selected', 'true');
+    await user.click(details.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('button', { name: 'Scan remaining' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Run details' }));
+    const controls = within(screen.getByRole('dialog', { name: 'Run details' }));
+    expect(controls.getByRole('button', { name: 'Scan remaining' })).toBeEnabled();
+    await user.click(controls.getByRole('button', { name: 'Delete run' }));
+    expect(screen.getByRole('button', { name: 'Delete run' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Keep run' }));
+    await user.click(screen.getByRole('button', { name: 'Group details' }));
+    expect(screen.getByRole('dialog', { name: 'Group details' })).toHaveTextContent('Bayer Austria');
+    await user.keyboard('{Escape}');
     await user.click(graph.getByRole('tab', { name: /Lists/ }));
     await user.click(graph.getByRole('button', { name: /Cost Centers/ }));
     expect(graph.getByRole('table', { name: 'List usage' })).toHaveTextContent('Cost Center');
@@ -162,7 +268,7 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
-    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const dialog = screen.getByRole('region', { name: /Expense Entry Form/ });
     const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
 
     // One row at sequence 3, carrying the v4 name and the v1.1 label.
@@ -189,21 +295,23 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
-    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const dialog = screen.getByRole('region', { name: /Expense Entry Form/ });
 
-    // Before a selection the detail pane says what to do.
-    expect(within(dialog).getByText('Select a field to see its detail.')).toBeVisible();
+    expect(within(dialog).queryByLabelText('Field quick view')).not.toBeInTheDocument();
     // The layout and the detail are separated by a keyboard-operable splitter,
     // so neither pane's scrolling moves the other.
-    expect(within(dialog).getByRole('separator', { name: 'Resize the form layout and field detail' })).toBeVisible();
+
     expect(within(dialog).getByRole('table', { name: 'Form fields' })).toBeVisible();
 
     await user.click(within(dialog).getByRole('button', { name: 'Amount' }));
+    expect(within(dialog).getByRole('separator', { name: 'Resize the form layout and field detail' })).toBeVisible();
     const detail = within(dialog).getByLabelText('Selected field detail');
     expect(detail).toHaveTextContent('Decimal');
     expect(detail).toHaveTextContent('15');
     // The layout stays put beside it.
     expect(within(dialog).getByRole('table', { name: 'Form fields' })).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Close quick view' }));
+    expect(within(dialog).queryByLabelText('Field quick view')).not.toBeInTheDocument();
   });
 
   it('reads a default value out of its wrapper object', async () => {
@@ -226,7 +334,7 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
-    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const dialog = screen.getByRole('region', { name: /Expense Entry Form/ });
     const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
 
     // The column shows the wrapped value, not the JSON object.
@@ -234,9 +342,17 @@ describe('Configuration Export workspace', () => {
     expect(fields.getByRole('row', { name: /Personal Expense/ })).not.toHaveTextContent('isValid');
     // isValid:false means the default cannot be applied, so nothing is claimed.
     expect(fields.getByRole('row', { name: /Rejected/ })).not.toHaveTextContent('stale');
+    await user.click(fields.getByRole('button', { name: 'Personal Expense' }));
+    const pane = within(screen.getByLabelText('Field quick view'));
+    expect(pane.getByRole('button', { name: 'Previous field' })).toBeDisabled();
+    await user.click(pane.getByRole('button', { name: 'Next field' }));
+    expect(pane.getByRole('heading', { name: 'Rejected' })).toBeVisible();
+    expect(pane.getByRole('button', { name: 'Next field' })).toBeDisabled();
+    await user.click(pane.getByRole('button', { name: 'Previous field' }));
+    expect(pane.getByRole('heading', { name: 'Personal Expense' })).toBeVisible();
   });
 
-  it('orders the form layout by sequence in the dialog and leaves out fields that have none', async () => {
+  it('orders the form layout by sequence on the form page and leaves out fields that have none', async () => {
     const user = userEvent.setup();
     getExportRun.mockResolvedValue({ ...run,
       objects: [...run.objects, object('hotel', 'expenseType', 'Hotel'),
@@ -257,7 +373,7 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
-    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const dialog = screen.getByRole('region', { name: /Expense Entry Form/ });
     const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
 
     // Date has only a v1.1 sequence and Amount only a v4 one; they interleave.
@@ -292,7 +408,7 @@ describe('Configuration Export workspace', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = within(await screen.findByLabelText('Configuration relationships'));
     await user.click(graph.getByRole('button', { name: /Hotel Entry/ }));
-    const dialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    const dialog = screen.getByRole('region', { name: /Expense Entry Form/ });
     const fields = within(within(dialog).getByRole('table', { name: 'Form fields' }));
 
     expect(fields.queryByRole('row', { name: /taxAuthorityId1/ })).not.toBeInTheDocument();
@@ -339,8 +455,8 @@ describe('Configuration Export workspace', () => {
 
     await user.click(graph.getByRole('tab', { name: /Attendee Types/ }));
     // Every category row is named, so it is reachable by its object name.
-    await user.click(graph.getByRole('button', { name: 'Business Guest' }));
-    expect(within(inspector).getByRole('heading', { name: 'Business Guest' })).toBeInTheDocument();
+    await user.click(within(graph.getByRole('table', { name: 'Attendee Types' })).getByRole('button', { name: 'Business Guest' }));
+    expect(screen.getByRole('heading', { name: 'Business Guest' })).toBeInTheDocument();
   });
 
   it('keeps the relationship list scrollable inside its own pane', async () => {
@@ -364,19 +480,19 @@ describe('Configuration Export workspace', () => {
     await screen.findByRole('option', { name: 'Bayer Austria' });
     await user.selectOptions(screen.getByRole('combobox', { name: 'Expense group' }), 'g');
     const graph = await screen.findByLabelText('Configuration relationships');
-    expect(within(graph).getByRole('button', { name: /Austria Policy/ })).toHaveAttribute('aria-expanded', 'true');
-    // The form name opens its layout in a dialog, where the list a field binds
-    // is reachable and swaps the dialog body instead of stacking another one.
-    await user.click(within(graph).getByRole('button', { name: /Entry Form/ }));
-    const formDialog = screen.getByRole('dialog', { name: /Expense Entry Form/ });
+    expect(within(within(graph).getByRole('table', { name: 'Policies' })).getByRole('button', { name: /Austria Policy/ })).toHaveAttribute('aria-expanded', 'true');
+    // A list binding opens its definition within the form page.
+    await user.click(within(within(graph).getByRole('table', { name: 'Report Header Forms' })).getByRole('button', { name: /Entry Form/ }));
+    const formDialog = screen.getByRole('region', { name: /Expense Entry Form/ });
     await user.click(within(formDialog).getByRole('button', { name: 'Cost Centers' }));
-    expect(screen.getByRole('dialog', { name: 'List · Cost Centers' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'List · Cost Centers' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Back to form' }));
-    expect(screen.getByRole('dialog', { name: /Expense Entry Form/ })).toBeVisible();
-    await user.click(screen.getAllByRole('button', { name: 'Close' }).pop()!);
-    await user.click(screen.getByRole('tab', { name: 'Coverage' }));
+    expect(screen.getByRole('region', { name: /Expense Entry Form/ })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Coverage' }));
+    expect(screen.getByRole('dialog', { name: 'Run details' })).toBeVisible();
     expect(screen.getByText(/2 have v4 metadata/)).toBeVisible();
     expect(screen.getByText('Form ID requires verification')).toBeVisible();
+    await user.click(within(screen.getByRole('dialog', { name: 'Run details' })).getByRole('button', { name: 'Close' }));
     await user.click(screen.getByRole('button', { name: 'Export JSON' }));
     expect(screen.getByRole('dialog', { name: 'Export configuration JSON' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Export partial configuration' })).toBeVisible();
@@ -415,9 +531,9 @@ describe('Configuration Export workspace', () => {
     // The dialog closes and a status line says what was written.
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export configuration JSON' })).not.toBeInTheDocument());
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent('bayer-austria-2026-12-24.json');
+    expect(status).toHaveTextContent('bayer-austria-us-uat-2026-12-24.json');
     expect(status).toHaveTextContent('revision 3');
-    expect(status).toHaveTextContent('with list items');
+    expect(status).toHaveTextContent('definitions only');
   });
 
   it('does not promise a coverage review the dialog does not show', async () => {
@@ -442,8 +558,8 @@ describe('Configuration Export workspace', () => {
 
     // The fixture has one partial assignment and one gap; the dialog must say so
     // by name rather than only counting them.
-    expect(within(dialog).getByText('This package contains unverified items.')).toBeVisible();
-    expect(within(dialog).getByText(/1 assignment without confirmed evidence/)).toBeVisible();
+    expect(within(dialog).getByText('Review configuration coverage')).toBeVisible();
+    expect(within(dialog).getByText(/1 assignment for manual review in Concur/)).toBeVisible();
     expect(within(dialog).getByText(/1 retrieval gap: Form fields/)).toBeVisible();
   });
 });

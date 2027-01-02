@@ -1,3 +1,5 @@
+import type { ConfigObject } from '../configurationExportTypes';
+
 /**
  * Field layout rules shared by the in-app workspace and the standalone viewer.
  *
@@ -39,6 +41,27 @@ export function fieldDefault(field: FieldLike): string | null {
   if (entry.isValid === false) return null;
   const value = entry.value ?? entry.code;
   return value === undefined || value === null || value === '' ? null : String(value);
+}
+
+function requiredLabel(value: unknown) {
+  if (value === true || value === 'Y' || value === 'true') return 'Yes';
+  if (value === false || value === 'N' || value === 'false') return 'No';
+  return '—';
+}
+
+export function fieldColumns(field: ConfigObject) {
+  const data = field.definition;
+  const label = data.Label ?? data.label;
+  return {
+    name: data.fieldName ?? label ?? field.name,
+    label,
+    fieldId: field.sourceIds.fieldId ?? data.fieldId ?? data.Id ?? data.id,
+    control: data.controlType ?? data.ControlType,
+    type: data.dataType ?? data.DataType,
+    defaultValue: fieldDefault(field),
+    maximumLength: data.maximumLength,
+    required: requiredLabel(data.isRequired ?? data.required ?? data.Required),
+  };
 }
 
 /**

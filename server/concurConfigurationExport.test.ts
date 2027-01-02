@@ -43,6 +43,20 @@ async function startRun(): Promise<{ id: string; folder: string }> {
 }
 
 describe('configuration export discovery', () => {
+  it('names the download for the group, environment and run date', async () => {
+    const run = runner.createRun('us-uat', options);
+    run.state = 'paused';
+    run.startedAt = '2026-12-24T08:00:00Z';
+    writeJsonSnapshot(join(directory, 'us-uat', 'configuration-exports', run.id, 'run.json'), run);
+    const req = { method: 'GET', url: `/api/local/configuration-exports/runs/${run.id}/export?revision=${run.revision}&listItems=definitions` };
+    const res = { writeHead: vi.fn(), end: vi.fn() };
+    await handleConfigurationExport(req as IncomingMessage, res as unknown as ServerResponse, 'us-uat');
+    expect(res.writeHead).toHaveBeenCalledWith(200, expect.objectContaining({
+      'Content-Disposition': 'attachment; filename="bayer-austria-us-uat-2026-12-24.json"',
+    }));
+    expect(JSON.parse(res.end.mock.calls[0][0]).source.entityId).toBe('us-uat');
+  });
+
   it('uses approved group reports by type, inspects the newest shared report once and skips covered pages', async () => {
     const run = runner.createRun('us-uat', { ...options, candidateCountry: 'AT' });
     const searches = run.pending.filter(task => task.kind === 'report-search');
@@ -146,8 +160,8 @@ describe('configuration export discovery', () => {
     }
     // Approved windows widen first, then the same ladder runs unfiltered.
     expect(windows.map(w => `${w.approval}:${w.days}`)).toEqual([
-      'approved:7', 'approved:30', 'approved:90', 'approved:365',
-      'any:7', 'any:30', 'any:90', 'any:365',
+      'approved:7', 'approved:30', 'approved:90',
+      'any:7', 'any:30', 'any:90',
     ]);
     // Giving up is recorded, not silent.
     const gap = Object.values(run.gaps).find(item => item.key === `no-sample:${typeKey}`)!;
@@ -176,7 +190,7 @@ describe('configuration export discovery', () => {
       xml: vi.fn(),
     };
     // Walk the approved ladder to exhaustion; it finds nothing.
-    for (let step = 0; step < 4; step += 1) {
+    for (let step = 0; step < 3; step += 1) {
       const next = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey === typeKey && item.approval === 'approved')!;
       await runner.processTask(run, next, source);
       run.pending = run.pending.filter(item => item !== next);
@@ -282,6 +296,8 @@ describe('configuration export discovery', () => {
     for (const task of run.pending.filter(task => task.kind === 'fields')) await runner.processTask(run, task, source);
     expect(Object.values(run.objects).filter(item => item.type === 'list')).toHaveLength(1);
     await runner.processTask(run, run.pending.find(task => task.kind === 'list')!, source);
+    expect(run.pending.some(task => task.kind === 'list-items')).toBe(false);
+    runner.downloadItems(run, 'list-1', 'fresh');
     await runner.processTask(run, run.pending.find(task => task.kind === 'list-items')!, source);
     await runner.processTask(run, run.pending.find(task => task.kind === 'list-items' && task.parentId === 'shared')!, source);
     expect(json.mock.calls.some(([path]) => path.includes('/list-1/items/shared/children'))).toBe(true);
@@ -324,7 +340,7 @@ describe('configuration export discovery', () => {
       ],
     });
     const source = { json: vi.fn(async () => { throw new Error('the API must not be called'); }), xml: vi.fn() };
-    await runner.processTask(run, { kind: 'list-items', key: 'root', listId, level: 1, path: '/list/v4/lists/x/children' } as never, source as never);
+    await runner.processTask(run, { kind: 'list-items', key: 'list-items:' + listId + ':root', listId, level: 1, path: '/list/v4/lists/x/children' } as never, source as never);
 
     expect(source.json).not.toHaveBeenCalled();
     const items = Object.values(run.objects).filter(obj => obj.type === 'listItem');
@@ -347,18 +363,93 @@ describe('configuration export discovery', () => {
       items: [{ id: 'item-partial', value: 'Partial', parentId: null, level: 1 }],
     });
     const source = { json: vi.fn(async () => ({ content: [{ id: 'item-live', value: 'Live', parentId: null, level: 1 }] })), xml: vi.fn() };
-    await runner.processTask(run, { kind: 'list-items', key: 'root', listId, level: 1, path: '/list/v4/lists/x/children' } as never, source as never);
+    await runner.processTask(run, { kind: 'list-items', key: 'list-items:' + listId + ':root', listId, level: 1, path: '/list/v4/lists/x/children' } as never, source as never);
 
     expect(source.json).toHaveBeenCalledTimes(1);
     expect(Object.values(run.objects).some(obj => obj.type === 'listItem' && obj.sourceIds.v4 === 'item-live')).toBe(true);
   });
 
+  it.each([5, 500])('bounds report probes to the configured %i days', async days => {
+    const run = runner.createRun('us-uat', { ...options, lookbackDays: days });
+    const source = { json: vi.fn(async () => ({ Items: [] })), xml: vi.fn() };
+    const type = run.pending.find(task => task.kind === 'report-search')!.expenseTypeKey;
+    const windows = [];
+    for (let count = 0; count < 12; count++) {
+      const task = run.pending.find(item => item.kind === 'report-search' && item.expenseTypeKey === type);
+      if (!task) break;
+      windows.push(task.windowDays);
+      run.pending = run.pending.filter(item => item !== task);
+      await runner.processTask(run, task, source);
+    }
+    expect(windows).toEqual(days === 5 ? [5, 5] : [7, 30, 90, 365, 500, 7, 30, 90, 365, 500]);
+    expect(runner.optionsFrom({}).lookbackDays).toBe(500);
+  });
+
+  it('skips paused item tasks without losing pages and reuses the saved cursor only for the selected list', async () => {
+    const run = runner.createRun('us-uat', options);
+    run.pending = [];
+    const id = 'list-1';
+    const list = addObject(run, 'list', 'list:' + id, 'Cost centers', { v4: id }, { id, levelCount: 2 }, 'Lists v4');
+    const other = addObject(run, 'list', 'list:other', 'Other', { v4: 'other' }, { id: 'other' }, 'Lists v4');
+    runner.downloadItems(run, id, 'fresh');
+    const root = run.pending.shift()!;
+    await runner.processTask(run, root, { json: vi.fn(async () => ({ content: [{ id: 'root-item', hasChildren: true }] })), xml: vi.fn() });
+    run.state = 'paused';
+    run.itemCount = 1;
+    const folder = join(directory, 'us-uat', 'configuration-exports', run.id);
+    const checkpoint = join(folder, 'run.json');
+    writeJsonSnapshot(checkpoint, { ...run, objects: { [list.key]: list, [other.key]: other }, edges: {} });
+    expect(runner.exportPackage(run, false, false).gaps.some(gap => gap.stage === 'Collection')).toBe(false);
+    const result = await route('/runs/' + run.id + '/skip-items');
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ state: 'finished', pending: 0, itemCount: 1, listsResolved: 2 });
+    const saved = JSON.parse(readFileSync(checkpoint, 'utf8'));
+    expect(saved.itemPages).toEqual(run.itemPages);
+    expect(saved.skippedItems).toHaveLength(1);
+    expect(saved.objects[list.key].definition.itemStatus).toBe('partial');
+    const restarted = runner.freshItemRun(saved, id);
+    runner.downloadItems(restarted, id, 'fresh');
+    expect(restarted.id).not.toBe(saved.id);
+    expect(restarted.pending).toMatchObject([{ listId: id, level: 1 }]);
+    expect(restarted.itemPages).toHaveLength(0);
+    expect(saved.itemPages).toHaveLength(1);
+    const next = runner.createRun('us-uat', options);
+    next.pending = [];
+    next.objects[list.key] = list;
+    next.objects[other.key] = other;
+    runner.downloadItems(next, id, 'saved');
+    expect(next.pending).toMatchObject([{ listId: id, parentId: 'root-item' }]);
+    expect(next.itemPages).toEqual(run.itemPages);
+    expect(next.objects['listItem:list-1:root-item']).toBeDefined();
+    expect(next.objects[other.key].definition.itemsComplete).toBeUndefined();
+    const fresh = runner.createRun('us-uat', options);
+    fresh.pending = [];
+    fresh.objects[list.key] = { ...list, definition: { id, levelCount: 2 } };
+    runner.downloadItems(fresh, id, 'fresh');
+    expect(fresh.pending).toMatchObject([{ listId: id, level: 1 }]);
+    expect(fresh.itemPages).toHaveLength(0);
+  });
+
+  it('only reuses v4 field responses for an identical report, expense and assignment', async () => {
+    const run = runner.createRun('us-uat', options);
+    const form = addObject(run, 'form', 'form:entry', 'Entry', { v3: 'entry' }, { formType: 'expenseEntry' }, 'Entries v3');
+    const source = { json: vi.fn(async () => [{ fieldId: 'Custom11', listId: 'cost-centers' }]), xml: vi.fn() };
+    const task = { kind: 'fields' as const, key: 'fields:hotel', formKey: form.key, reportId: 'r1', expenseId: 'e1' };
+    await runner.processTask(run, task, source);
+    await runner.processTask(run, task, source);
+    expect(source.json).toHaveBeenCalledTimes(1);
+    await runner.processTask(run, { ...task, expenseId: 'e2' }, source);
+    await runner.processTask(run, { ...task, reportId: 'r2' }, source);
+    await runner.processTask(run, { ...task, key: 'fields:meals' }, source);
+    run.options.refresh = true;
+    await runner.processTask(run, task, source);
+    expect(source.json).toHaveBeenCalledTimes(5);
+  });
+
   it('defaults to definitions only, so a run does not walk list items', () => {
-    // Form fields and their list names never need item data; Include all List
-    // Items adds hundreds of /children pages for lists that can hold hundreds
-    // of thousands of items, so it is opt-in.
+    // A legacy bulk preference must not trigger an item walk.
     expect(runner.optionsFrom({ groupId: 'legacy-group' }).listItems).toBe(false);
-    expect(runner.optionsFrom({ groupId: 'legacy-group', listItems: true }).listItems).toBe(true);
+    expect(runner.optionsFrom({ groupId: 'legacy-group', listItems: true }).listItems).toBe(false);
   });
   it('defaults the API request budget high enough for the search ladder', () => {
     // The ladder probes up to eight windows per uncovered expense type before

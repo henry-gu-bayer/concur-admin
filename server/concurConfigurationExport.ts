@@ -1,18 +1,19 @@
+import { configurationFileName } from '../src/shared/configurationFileName';
 import { randomUUID, createHash } from 'node:crypto';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { ConfigExportOptions, ConfigExportSummary, ConfigExportView, ConfigJobState, ConfigObject, ConfigRecord } from '../src/configurationExportTypes';
+import type { ConfigExportOptions, ConfigExportSummary, ConfigExportView, ConfigJobState, ConfigObject, ConfigRecord, ItemDownloadMode } from '../src/configurationExportTypes';
 import { entityDataDirectory } from './entityDataDirectory';
 import { readJsonSnapshot, writeJsonSnapshot } from './snapshotFiles';
 import { readExpenseGroupsFile, fetchAllExpenseGroups } from './concurExpenseGroups';
 import { readListsV3File } from './concurListsV3';
-import { readListItems } from './concurListItems';
+import { readIndex, readListItems } from './concurListItems';
 import { readFormsSnapshot } from './concurForms';
 import { readListsFile } from './concurLists';
 import { ConcurCallError, parseUserLoginId, reportBatchPaths } from './reportBatchConcur';
 import { addEdge, addExpenseType, addGap, addGroupCatalogue, addObject, assignment, attachFields, expenseTypeForPolicy, objectKey, observeForm, policyForReport, reconcileReportPolicy, rootKey, type ConfigGraph } from './configExportGraph';
-import { allowedFormTypes, canonicalUuid, createExportSource, enc, expenseBase, formsBase, groupBase, identity, listRecords, nextPage, record, records, same, sameId, str, xmlCollection, type ExportSource } from './configExportSources';
+import { allowedFormTypes, canonicalUuid, createExportSource, enc, expenseBase, formsBase, groupBase, identity, listRecords, nextPage, record, records, same, sameId, sanitized, str, xmlCollection, type ExportSource } from './configExportSources';
 
 type TaskKind = 'report-search' | 'report-page' | 'group-refresh' | 'attendee-types' | 'catalogue' | 'user-types' | 'known-report' | 'inspect' | 'entries' | 'fields' | 'legacy-fields' | 'override-fields' | 'list' | 'list-items';
 interface Task { key: string; kind: TaskKind; path?: string; userId?: string; loginId?: string; reportId?: string; expenseId?: string; formKey?: string; listId?: string; parentId?: string; level?: number; policyKey?: string; policyV3?: string; expenseTypeKey?: string; assignmentKey?: string; formType?: 'reportHeader' | 'expenseEntry'; approval?: 'approved' | 'any'; windowDays?: number; probe?: boolean }
@@ -32,6 +33,9 @@ interface ConfigRun extends ConfigGraph {
   reports: Record<string, ReportCandidate>; matchedUsers?: Record<string, string>; scheduled: Record<string, true>; pending: Task[]; failed: Task[];
   events: ConfigExportView['events'];
   itemPages?: string[]; itemCount?: number;
+  skippedItems?: Task[];
+  freshItems?: string[];
+  fieldResponses?: Record<string, ConfigRecord[]>;
 }
 const ROOT = '/api/local/configuration-exports';
 const active = new Map<string, ConfigRun>();
@@ -63,7 +67,8 @@ function save(run: ConfigRun) {
   run.updatedAt = new Date().toISOString();
   run.revision += 1;
   if (run.itemPages) {
-    run.itemCount = Object.values(run.objects).filter(obj => obj.type === 'listItem').length;
+    const items = Object.values(run.objects).filter(obj => obj.type === 'listItem');
+    if (items.length || !run.itemPages.length) run.itemCount = items.length;
     // Pages are committed before their references. The run checkpoint stays
     // small even when many thousands of list items have been retrieved.
     const objects = Object.fromEntries(Object.entries(run.objects).filter(([, obj]) => obj.type !== 'listItem'));
@@ -110,7 +115,9 @@ function searchTargets(run: ConfigRun, expenseTypeKey?: string) {
  * its fields. A recent report is the better evidence of the current
  * configuration, so each window is tried before widening to the next.
  */
-const SEARCH_WINDOWS_DAYS = [7, 30, 90, 365] as const;
+function searchWindows(days: number) {
+  return [7, 30, 90, 365].filter(window => window < days).concat(days);
+}
 
 /**
  * Approval status to request. Approved reports are preferred because they were
@@ -168,7 +175,12 @@ function queueReportSearches(run: ConfigRun, previousDays = 0) {
   for (const expenseTypeKey of types) {
     // Probe the narrowest window first: one record is enough to prove the type
     // has a sample, and only then is the full page worth fetching.
-    queueSearch(run, { expenseTypeKey, days: SEARCH_WINDOWS_DAYS[0], approval: 'approved', probe: true, limit: 1 });
+    if (previousDays) {
+      delete run.gaps['no-sample:' + expenseTypeKey];
+      queueSearch(run, { expenseTypeKey, days: lookbackDays, approval: 'approved', probe: true, limit: 1 });
+      continue;
+    }
+    queueSearch(run, { expenseTypeKey, days: Math.min(lookbackDays, 7), approval: 'approved', probe: true, limit: 1 });
   }
 }
 
@@ -192,21 +204,22 @@ function markUnapprovedSample(run: ConfigRun, form: ConfigObject, reportId: stri
   addGap(run, `unapproved:${form.key}`, 'Inspect reports', 'Form discovered from a report that is not approved; verify against the current configuration', false, form.key);
 }
 
-function queueNextSearchWindow(run: ConfigRun, task: Task) {  const index = SEARCH_WINDOWS_DAYS.indexOf(task.windowDays as typeof SEARCH_WINDOWS_DAYS[number]);
-  const next = SEARCH_WINDOWS_DAYS[index + 1];
+function queueNextSearchWindow(run: ConfigRun, task: Task) {
+  const windows = searchWindows(run.options.lookbackDays);
+  const next = windows.find(days => days > task.windowDays!);
   if (next !== undefined) {
     queueSearch(run, { expenseTypeKey: task.expenseTypeKey, days: next, approval: task.approval!, probe: true, limit: 1 });
     return;
   }
   if (task.approval === 'approved') {
     event(run, stages['report-search'], 'No approved report found; searching any status');
-    queueSearch(run, { expenseTypeKey: task.expenseTypeKey, days: SEARCH_WINDOWS_DAYS[0], approval: 'any', probe: true, limit: 1 });
+    queueSearch(run, { expenseTypeKey: task.expenseTypeKey, days: windows[0], approval: 'any', probe: true, limit: 1 });
     return;
   }
   if (!task.expenseTypeKey) return;
   const row = Object.values(run.assignments).find(entry => entry.expenseTypeKey === task.expenseTypeKey && !observed(entry));
   const name = run.objects[task.expenseTypeKey]?.name ?? task.expenseTypeKey;
-  addGap(run, `no-sample:${task.expenseTypeKey}`, 'Find approved reports', `No report contains an entry of expense type ${name} in the last ${SEARCH_WINDOWS_DAYS[SEARCH_WINDOWS_DAYS.length - 1]} days, at any approval status; its entry form cannot be discovered from a sample`, false, task.expenseTypeKey);
+  addGap(run, `no-sample:${task.expenseTypeKey}`, 'Find approved reports', `No report contains an entry of expense type ${name} in the last ${run.options.lookbackDays} days, at any approval status; its entry form cannot be discovered from a sample`, false, task.expenseTypeKey);
   event(run, stages['report-search'], `${name}: no sample report found in any window`);
   if (row) { row.reason = 'No sample report contains this expense type'; }
 }
@@ -272,13 +285,15 @@ function queueLists(run: ConfigRun, ids: string[]) { for (const id of ids) queue
  * Returns true when the whole tree was ingested and no fetch is needed.
  */
 function ingestCachedListItems(run: ConfigRun, listId: string): boolean {
-  if (run.options.refresh) return false;
+  if (run.freshItems?.includes(listId)) return false;
   const snapshot = readListItems(run.entityId, listId);
-  if (!snapshot?.complete || !snapshot.items.length) return false;
+  if (!snapshot?.complete || !snapshot.items.length || !sameId(snapshot.listId, listId)) return false;
   // A snapshot can be complete for the levels it covered while still being
   // truncated by the API's own cap; treat that as unusable for an export.
   if (snapshot.truncated) return false;
   const key = objectKey('list', listId);
+  const previousKeys = new Set(Object.keys(run.objects));
+  const previousEdges = new Set(Object.keys(run.edges));
   for (const item of snapshot.items) {
     const itemId = str(item.id);
     if (!itemId) continue;
@@ -289,9 +304,69 @@ function ingestCachedListItems(run: ConfigRun, listId: string): boolean {
     addEdge(run, key, itemKey, 'listItemMembership', 'List Items v4 (local snapshot)');
     if (parentKey) addEdge(run, parentKey, itemKey, 'listItemParent', 'List Items v4 (local snapshot)');
   }
+  const page = pageHash('list-items:' + listId + ':root');
+  const objects = Object.fromEntries(Object.entries(run.objects).filter(([key]) => !previousKeys.has(key)));
+  const edges = Object.fromEntries(Object.entries(run.edges).filter(([key]) => !previousEdges.has(key)));
+  writeJsonSnapshot(itemPagePath(run, page), { objects, edges });
+  if (!run.itemPages?.includes(page)) run.itemPages?.push(page);
   listComplete(run, listId);
   event(run, 'List items', `${run.objects[key]?.name ?? listId}: ${snapshot.items.length} items from the local snapshot`);
   return true;
+}
+
+// A field's access can vary per report. Reuse only an exact endpoint and assignment context.
+const fieldHistory = new WeakMap<ConfigRun, ConfigRun[]>();
+async function reportFields(run: ConfigRun, task: Task, path: string, source: ExportSource) {
+  const key = pageHash(JSON.stringify([run.entityId, run.groupId, task.kind, task.key, path]));
+  run.fieldResponses ??= {};
+  if (!run.options.refresh) {
+    let previous = fieldHistory.get(run);
+    if (!previous) {
+      previous = listRuns(run.entityId).filter(item => item.id !== run.id && item.groupId === run.groupId && !isRunning(item.state));
+      fieldHistory.set(run, previous);
+    }
+    const cached = run.fieldResponses[key] ?? previous.find(item => item.fieldResponses?.[key])?.fieldResponses?.[key];
+    if (cached?.length) {
+      run.fieldResponses[key] = cached;
+      event(run, 'Form fields', 'Reused fields for the same report and assignment');
+      return cached;
+    }
+  }
+  const fields = listRecords(await source.json(path), 'formFields');
+  if (fields.length) run.fieldResponses[key] = fields.map(field => record(sanitized(field)));
+  return fields;
+}
+
+function pageHash(key: string) {
+  return createHash('sha256').update(key).digest('hex');
+}
+
+function hasDefinition(list: ConfigObject) {
+  return !!list.sourceIds.v4 && (list.status === 'resolved' || sameId(str(list.definition.id), list.sourceIds.v4));
+}
+
+function displayObject(run: ConfigRun, obj: ConfigObject): ConfigObject {
+  if (obj.type !== 'list' || !hasDefinition(obj)) return obj;
+  const id = obj.sourceIds.v4;
+  const active = run.pending.some(task => task.kind === 'list-items' && task.listId === id);
+  const partial = active || run.failed.some(task => task.kind === 'list-items' && task.listId === id)
+    || run.skippedItems?.some(task => task.listId === id);
+  const itemStatus = obj.definition.itemsComplete ? 'complete' : partial ? 'partial' : 'notRequested';
+  return { ...obj, status: 'resolved', definition: { ...obj.definition, itemStatus } };
+}
+
+function skipItems(run: ConfigRun) {
+  const skipped = [...run.pending, ...run.failed].filter(task => task.kind === 'list-items');
+  if (!skipped.length) throw new Error('No remaining item downloads.');
+  run.skippedItems = [...(run.skippedItems ?? []), ...skipped];
+  run.pending = run.pending.filter(task => task.kind !== 'list-items');
+  run.failed = run.failed.filter(task => task.kind !== 'list-items');
+  for (const task of skipped) delete run.gaps['task:' + task.key];
+  for (const list of Object.values(run.objects)) {
+    if (list.type === 'list') run.objects[list.key] = displayObject(run, list);
+  }
+  if (!run.pending.length && !run.failed.length) run.state = 'finished';
+  event(run, 'Validation', skipped.length + ' list item tasks skipped. Saved pages retained.');
 }
 
 function listComplete(run: ConfigRun, listId: string) {
@@ -299,8 +374,8 @@ function listComplete(run: ConfigRun, listId: string) {
   if (!list || !run.options.listItems) return;
   const pending = run.pending.some(task => task.kind === 'list-items' && task.listId === listId);
   const failed = run.failed.some(task => task.kind === 'list-items' && task.listId === listId);
-  list.definition.itemsComplete = !pending && !failed;
-  list.status = list.definition.itemsComplete ? 'resolved' : 'partial';
+  list.definition.itemsComplete = !pending && !failed && !run.skippedItems?.some(task => task.listId === listId);
+  list.definition.itemStatus = list.definition.itemsComplete ? 'complete' : 'partial';
 }
 async function loadOwnerGroup(run: ConfigRun, userId: string, loginId: string, source: ExportSource) {
   const payload = await source.json(`${groupBase}/users/${enc(userId)}/groupconfigs`);
@@ -495,7 +570,7 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
     }
     case 'fields': {
       const path = `${expenseBase}/${enc(task.reportId!)}${task.expenseId ? `/expenses/${enc(task.expenseId)}` : ''}/formFields`;
-      const fields = listRecords(await source.json(path), 'formFields');
+      const fields = await reportFields(run, task, path, source);
       const form = run.objects[task.formKey!];
       queueLists(run, attachFields(run, form, fields, 'Form Fields v4', { reportId: task.reportId!, expenseId: task.expenseId }));
       const signature = fieldSignature(fields);
@@ -515,7 +590,7 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       const id = type?.sourceIds.v4;
       if (!id) throw new Error('Missing validated v4 expense-type ID');
       const path = `${expenseBase}/${enc(task.reportId!)}/expenses/${enc(task.expenseId!)}/formFields?${new URLSearchParams({ expenseTypeId: id })}`;
-      const fields = listRecords(await source.json(path), 'formFields');
+      const fields = await reportFields(run, task, path, source);
       if (!fields.length) throw new Error('Expense-type override returned no form fields');
       const signature = fieldSignature(fields);
       const matchingForms = signature ? Object.values(run.objects).filter(obj => obj.type === 'form' && obj.definition.formType === 'expenseEntry' && obj.definition.fieldSignature === signature) : [];
@@ -543,11 +618,12 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       const list = cached ? { ...cached } : record(await source.json(`/list/v4/lists/${enc(id)}`));
       if (!sameId(str(list.id), id)) throw new Error('List response ID does not match field reference');
       const label = identity(list, ['value', 'name', 'displayName']);
-      const obj = addObject(run, 'list', key, label, { v4: str(list.id), v4FieldReference: run.objects[key]?.sourceIds.v4FieldReference ?? id }, { ...list, itemsComplete: false }, 'Lists v4', run.options.listItems ? 'partial' : 'resolved');
+      const obj = addObject(run, 'list', key, label, { v4: str(list.id), v4FieldReference: run.objects[key]?.sourceIds.v4FieldReference ?? id },
+        { ...list, itemsComplete: false }, cached ? 'Lists v4 (local snapshot)' : 'Lists v4', 'resolved');
       const legacy = readListsV3File(run.entityId)?.lists.filter(candidate => same(candidate.Name ?? '', label)) ?? [];
       if (legacy.length === 1) addObject(run, 'list', key, label, { v3: legacy[0].ID }, { legacyDefinition: legacy[0], legacyMapping: 'Matching catalogue name' }, 'Lists v3 (name match)', obj.status);
       else if (legacy.length > 1) addGap(run, `list-v3:${key}`, 'Lists', 'More than one v3 list has the same name', false, key);
-      if (run.options.listItems) queue(run, { kind: 'list-items', key: `list-items:${id}:root`, listId: id, level: 1, path: `/list/v4/lists/${enc(id)}/children?page=1&limit=100` });
+
       break;
     }
     case 'list-items': {
@@ -556,7 +632,7 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
       // re-walking it over the API costs hundreds of requests for data the
       // machine already has. Only a root task consults the snapshot: child
       // tasks are queued by a walk that already decided to fetch.
-      if (!task.parentId && ingestCachedListItems(run, id)) break;
+      if (task.key === 'list-items:' + id + ':root' && ingestCachedListItems(run, id)) break;
       const data = await source.json(task.path!);
       const forthcomingPage = nextPage(data, task.path!, true);
       const pageObjects: ConfigGraph['objects'] = {};
@@ -586,7 +662,7 @@ async function processTask(run: ConfigRun, task: Task, source: ExportSource): Pr
         if (hasChildren === true) queue(run, { kind: 'list-items', key: `list-items:${id}:${itemId}`, listId: id, parentId: itemId, level: (task.level ?? 1) + 1, path: `/list/v4/lists/${enc(id)}/items/${enc(itemId)}/children?page=1&limit=100` });
       }
       if (run.itemPages) {
-        const page = createHash('sha256').update(task.key).digest('hex');
+        const page = pageHash(task.key);
         writeJsonSnapshot(itemPagePath(run, page), { objects: pageObjects, edges: pageEdges });
         if (!run.itemPages.includes(page)) run.itemPages.push(page);
       }
@@ -661,10 +737,11 @@ function summary(run: ConfigRun): ConfigExportSummary {
   const itemCount = run.itemPages ? run.itemCount ?? 0 : Object.values(run.objects).filter(obj => obj.type === 'listItem').length;
   const enrichedForms = new Set(Object.values(run.edges).filter(edge => edge.type === 'formField' && run.objects[edge.to]?.observations.some(o => o.source.includes('v4'))).map(edge => edge.from));
   const lists = objects.filter(item => item.type === 'list');
-  return { id: run.id, entityId: run.entityId, groupName: run.groupName, groupId: run.groupId, state: run.state, startedAt: run.startedAt, updatedAt: run.updatedAt, revision: run.revision, stage: run.stage, options: run.options, requests: run.requests, reportsListed: Object.keys(run.reports).length, reportsInspected: run.reportsInspected, reportsAccepted: run.reportsAccepted, pending: run.pending.length, assignmentsExpected: assignments.length, assignmentsObserved: assignments.filter(observed).length, assignmentsEnriched: assignments.filter(a => a.formKeys.some(key => enrichedForms.has(key))).length, listsKnown: lists.length, listsResolved: lists.filter(list => list.status === 'resolved').length, itemCount, gapCount: Object.keys(run.gaps).length + assignments.filter(a => !a.formKeys.length).length, objectCount: objects.length + itemCount };
+  const itemTasks = run.pending.filter(task => task.kind === 'list-items').length;
+  return { id: run.id, entityId: run.entityId, groupName: run.groupName, groupId: run.groupId, state: run.state, startedAt: run.startedAt, updatedAt: run.updatedAt, revision: run.revision, stage: run.stage, options: run.options, requests: run.requests, reportsListed: Object.keys(run.reports).length, reportsInspected: run.reportsInspected, reportsAccepted: run.reportsAccepted, pending: run.pending.length, assignmentsExpected: assignments.length, assignmentsObserved: assignments.filter(observed).length, assignmentsEnriched: assignments.filter(a => a.formKeys.some(key => enrichedForms.has(key))).length, listsKnown: lists.length, listsResolved: lists.filter(list => hasDefinition(list)).length, itemTasks, itemCount, gapCount: Object.keys(run.gaps).length + assignments.filter(a => !a.formKeys.length).length, objectCount: objects.length + itemCount };
 }
 function view(run: ConfigRun): ConfigExportView {
-  const objects = Object.values(run.objects).filter(obj => obj.type !== 'listItem');
+  const objects = Object.values(run.objects).filter(obj => obj.type !== 'listItem').map(obj => displayObject(run, obj));
   // A paused run can contain list references before the list task has run.
   // Use local names for display only, keeping the checkpoint and export intact.
   const unnamed = objects.filter(obj => obj.type === 'list' && obj.status === 'unresolved' && obj.sourceIds.v4 && sameId(obj.name, obj.sourceIds.v4));
@@ -676,21 +753,160 @@ function view(run: ConfigRun): ConfigExportView {
       if (name) objects[objects.indexOf(list)] = { ...list, name };
     }
   }
-  return { ...summary(run), objects, relationships: Object.values(run.edges).filter(edge => !edge.type.startsWith('listItem')), assignments: Object.values(run.assignments), gaps: Object.values(run.gaps), events: run.events };
+  return { ...summary(run), objects, itemSources: itemSources(run), relationships: Object.values(run.edges).filter(edge => !edge.type.startsWith('listItem')), assignments: Object.values(run.assignments), gaps: Object.values(run.gaps), events: run.events };
 }
 function listRuns(entity: string): ConfigRun[] {
   if (!existsSync(dir(entity))) return [];
-  return readdirSync(dir(entity)).filter(id => idPattern.test(id)).flatMap(id => { const run = loadRun(entity, id); return run ? [run] : []; }).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return readdirSync(dir(entity)).filter(id => idPattern.test(id)).flatMap(id => { const run = loadRun(entity, id); return run ? [run] : []; }).sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.updatedAt.localeCompare(a.updatedAt));
 }
+function savedTasks(run: ConfigRun, id: string) {
+  return [...run.pending, ...run.failed, ...(run.skippedItems ?? [])].filter(task => task.kind === 'list-items' && task.listId === id);
+}
+
+function compatibleList(current: ConfigObject, previous: ConfigObject) {
+  if (!hasDefinition(previous) || !sameId(previous.sourceIds.v4, current.sourceIds.v4)) return false;
+  return ['levelCount', 'category', 'managedBy', 'isDeleted', 'version', 'lastModifiedDate'].every(key =>
+    JSON.stringify(current.definition[key]) === JSON.stringify(previous.definition[key]));
+}
+
+function itemHistory(run: ConfigRun, list: ConfigObject, history: ConfigRun[]) {
+  const id = list.sourceIds.v4;
+  if (savedTasks(run, id).length || list.definition.itemsComplete) return run;
+  return history.find(previous => {
+    const old = previous.objects[list.key];
+    return previous.id !== run.id && !isRunning(previous.state) && old && compatibleList(list, old)
+      && (old.definition.itemsComplete || savedTasks(previous, id).length) && previous.itemPages?.length;
+  });
+}
+
+function itemSources(run: ConfigRun): ConfigExportView['itemSources'] {
+  if (isRunning(run.state)) return {};
+  const history = listRuns(run.entityId);
+  const local = readIndex(run.entityId).lists;
+  const result: NonNullable<ConfigExportView['itemSources']> = {};
+  for (const list of Object.values(run.objects)) {
+    if (list.type !== 'list' || !hasDefinition(list)) continue;
+    const source = itemHistory(run, list, history);
+    const snapshot = local[list.sourceIds.v4];
+    if (!source && snapshot?.complete && !snapshot.truncated) {
+      result[list.sourceIds.v4] = { updatedAt: snapshot.retrievedAt, complete: true, current: false };
+    }
+    if (source) result[list.sourceIds.v4] = {
+      updatedAt: source.updatedAt, complete: !!source.objects[list.key].definition.itemsComplete, current: source.id === run.id,
+    };
+  }
+  return result;
+}
+
+function restorePages(run: ConfigRun, previous: ConfigRun, id: string) {
+  const tasks = savedTasks(previous, id);
+  const outstanding = new Set(tasks.map(task => task.key));
+  const pages = new Set(previous.itemPages);
+  const keys = Object.keys(previous.scheduled).filter(key => key.startsWith('list-items:' + id + ':') || key.startsWith('list-items:::' + id + ':'));
+  if (!keys.length || tasks.some(task => !keys.includes(task.key))) throw new Error('Saved item queue is incomplete.');
+  const restored = new Set<string>();
+  const parents = new Set<string>();
+  for (const key of keys) {
+    const hash = pageHash(key);
+    if (outstanding.has(key)) {
+      if (pages.has(hash)) throw new Error('A saved page is also pending.');
+      continue;
+    }
+    if (!pages.has(hash)) throw new Error('Missing page in the saved item tree.');
+    const page = readJsonSnapshot<ItemPage>(itemPagePath(previous, hash));
+    if (!page) throw new Error('Saved item page is missing.');
+    for (const item of Object.values(page.objects)) {
+      const itemId = canonicalUuid(item.sourceIds.v4);
+      if (item.type !== 'listItem' || !itemId || !sameId(str(item.definition.listId), id)
+          || item.key !== objectKey('listItem', id, itemId) || restored.has(itemId)) throw new Error('Invalid or duplicate saved item.');
+      restored.add(itemId);
+      if (item.definition.parentId) parents.add(canonicalUuid(str(item.definition.parentId)));
+    }
+    for (const edge of Object.values(page.edges)) {
+      if (!edge.type.startsWith('listItem') || !page.objects[edge.to]) throw new Error('Invalid saved item relationship.');
+    }
+    writeJsonSnapshot(itemPagePath(run, hash), page);
+    run.itemPages!.push(hash);
+    Object.assign(run.objects, page.objects);
+    Object.assign(run.edges, page.edges);
+  }
+  for (const task of tasks) {
+    if (task.parentId) parents.add(canonicalUuid(task.parentId));
+    const path = '/list/v4/lists/' + enc(id) + (task.parentId ? '/items/' + enc(task.parentId) : '') + '/children';
+    const url = new URL(task.path!, 'https://local.invalid');
+    if (url.pathname !== path || url.searchParams.get('limit') !== '100' || !/^[1-9]\d*$/.test(url.searchParams.get('page') ?? '')) {
+      throw new Error('Invalid saved page cursor.');
+    }
+  }
+  if ([...parents].some(parent => !restored.has(parent))) throw new Error('Saved item tree has a missing parent.');
+  for (const key of keys) run.scheduled[key] = true;
+  run.pending.push(...tasks);
+  event(run, 'List items', restored.size + ' saved items restored from ' + previous.updatedAt);
+}
+
+// A new walk must not overwrite a committed page with the same cursor. Keep
+// the existing checkpoint and carry forward the other lists without rescanning.
+function freshItemRun(previous: ConfigRun, id: string): ConfigRun {
+  const now = new Date().toISOString();
+  const run: ConfigRun = {
+    ...previous, id: randomUUID(), updatedAt: now, revision: 0,
+    requests: 0, itemCount: 0, itemPages: [], pending: [], skippedItems: [], freshItems: [],
+    scheduled: Object.fromEntries(Object.entries(previous.scheduled).filter(([key]) => !key.startsWith('list-items:'))),
+    objects: Object.fromEntries(Object.entries(previous.objects).filter(([, obj]) => obj.type !== 'listItem')),
+    edges: Object.fromEntries(Object.entries(previous.edges).filter(([, edge]) => !edge.type.startsWith('listItem'))),
+    events: [], failed: previous.failed.filter(task => task.kind !== 'list-items'),
+  };
+  for (const task of previous.failed) if (task.kind === 'list-items') delete run.gaps['task:' + task.key];
+  for (const list of Object.values(run.objects)) {
+    if (list.type !== 'list') continue;
+    const listId = list.sourceIds.v4;
+    if (listId === id) {
+      list.definition.itemsComplete = false;
+      list.definition.itemStatus = 'notRequested';
+    } else if (list.definition.itemsComplete || savedTasks(previous, listId).length) {
+      restorePages(run, previous, listId);
+      run.skippedItems!.push(...run.pending);
+      run.pending = [];
+    }
+  }
+  event(run, 'List items', 'Reused configuration from ' + previous.updatedAt);
+  return run;
+}
+
+function downloadItems(run: ConfigRun, rawId: string, mode: ItemDownloadMode) {
+  const id = canonicalUuid(rawId);
+  const list = run.objects[objectKey('list', id)];
+  if (!list || !hasDefinition(list)) throw new Error('Select a resolved list from this run.');
+  const source = mode === 'saved' ? itemHistory(run, list, listRuns(run.entityId)) : undefined;
+  const previous = savedTasks(run, id);
+  if (mode === 'fresh' && (previous.length || list.definition.itemsComplete)) {
+    throw new Error('A fresh download requires a new checkpoint.');
+  }
+  run.options.listItems = true;
+  run.skippedItems = run.skippedItems?.filter(task => task.listId !== id);
+  run.failed = run.failed.filter(task => task.kind !== 'list-items' || task.listId !== id);
+  for (const task of previous) delete run.gaps['task:' + task.key];
+  if (source === run) {
+    run.pending.push(...previous);
+  } else if (source) {
+    restorePages(run, source, id);
+  } else {
+    if (mode === 'fresh') run.freshItems = [...(run.freshItems ?? []), id];
+    queue(run, { kind: 'list-items', key: 'list-items:' + id + ':root', listId: id, level: 1, path: '/list/v4/lists/' + enc(id) + '/children?page=1&limit=100' });
+  }
+  listComplete(run, id);
+  if (!run.pending.length) run.state = 'finished';
+}
+
 function bounded(value: unknown, fallback: number, min: number, max: number): number { const n = Number(value); return Number.isInteger(n) && n >= min && n <= max ? n : fallback; }
 function optionsFrom(body: ConfigRecord): ConfigExportOptions {
-  return { groupId: str(body.groupId), lookbackDays: bounded(body.lookbackDays, 90, 1, 3650), maxReports: bounded(body.maxReports, 100, 1, 5000), maxRequests: bounded(body.maxRequests, 10000, 1, 1000000), candidateCountry: str(body.countryCode ?? body.candidateCountry).trim().toUpperCase().slice(0, 2), scanReports: body.scanReports !== false, listItems: body.listItems === true, refresh: body.refresh === true, reportIds: Array.isArray(body.reportIds) ? [...new Set(body.reportIds.map(str).map(id => id.trim()).filter(Boolean))].slice(0, 500) : [] };
+  return { groupId: str(body.groupId), lookbackDays: bounded(body.lookbackDays, 500, 1, 3650), maxReports: bounded(body.maxReports, 100, 1, 5000), maxRequests: bounded(body.maxRequests, 10000, 1, 1000000), candidateCountry: str(body.countryCode ?? body.candidateCountry).trim().toUpperCase().slice(0, 2), scanReports: body.scanReports !== false, listItems: false, refresh: body.refresh === true, reportIds: Array.isArray(body.reportIds) ? [...new Set(body.reportIds.map(str).map(id => id.trim()).filter(Boolean))].slice(0, 500) : [] };
 }
 function createRun(entity: string, options: ConfigExportOptions): ConfigRun {
   const snapshot = readExpenseGroupsFile(entity); const selected = snapshot?.groups.find(group => group.ID === options.groupId);
   if (!selected) throw new Error('Select a group from the retrieved group catalogue');
   const now = new Date().toISOString();
-  const run: ConfigRun = { version: 1, id: randomUUID(), entityId: entity, groupId: options.groupId, groupName: selected.Name ?? options.groupId, state: 'running', startedAt: now, updatedAt: now, revision: 0, options, stage: 'Group configuration', requests: 0, reportsInspected: 0, reportsAccepted: 0, objects: {}, edges: {}, assignments: {}, gaps: {}, catalogue: {}, anchors: {}, reports: {}, matchedUsers: {}, scheduled: {}, pending: [], failed: [], events: [], itemPages: [], itemCount: 0 };
+  const run: ConfigRun = { version: 1, id: randomUUID(), entityId: entity, groupId: options.groupId, groupName: selected.Name ?? options.groupId, state: 'running', startedAt: now, updatedAt: now, revision: 0, options: { ...options, listItems: false }, stage: 'Group configuration', requests: 0, reportsInspected: 0, reportsAccepted: 0, objects: {}, edges: {}, assignments: {}, gaps: {}, catalogue: {}, anchors: {}, reports: {}, matchedUsers: {}, scheduled: {}, pending: [], failed: [], events: [], itemPages: [], itemCount: 0 };
   addGroupCatalogue(run, options.groupId, run.groupName, record(selected), 'v3');
   event(run, 'Group configuration', `Group catalogue loaded (retrieved ${snapshot?.retrievedAt ?? 'unknown'})`);
   if (options.refresh) queue(run, { kind: 'group-refresh', key: 'group-refresh' });
@@ -701,16 +917,22 @@ function createRun(entity: string, options: ConfigExportOptions): ConfigRun {
   return run;
 }
 function exportPackage(run: ConfigRun, includeItems: boolean, includeEvidence: boolean) {
-  const selected = Object.values(run.objects).filter(item => includeItems || item.type !== 'listItem').sort((a, b) => a.key.localeCompare(b.key));
+  const selected = Object.values(run.objects).filter(item => includeItems || item.type !== 'listItem').map(obj => displayObject(run, obj)).sort((a, b) => a.key.localeCompare(b.key));
   const keys = new Set(selected.map(item => item.key));
   const edges = Object.values(run.edges).filter(edge => includeItems || !edge.type.startsWith('listItem'));
   const assignments = Object.values(run.assignments).sort((a, b) => a.key.localeCompare(b.key));
   const gaps = [
-    ...Object.values(run.gaps),
+    ...Object.values(run.gaps).filter(gap => includeItems || gap.stage !== 'List items'),
     ...assignments.filter(a => a.status !== 'resolved').map(a => ({ key: a.key, stage: 'Assignment coverage', reason: a.reason, objectKey: a.expenseTypeKey ?? a.policyKey, retryable: false })),
     ...edges.filter(edge => !keys.has(edge.from) || !keys.has(edge.to)).map(edge => ({ key: `edge:${edge.from}:${edge.to}`, stage: 'Validation', reason: 'A relationship target is missing from the package', retryable: false })),
   ];
-  if (run.pending.length) gaps.push({ key: 'pending', stage: 'Collection', reason: `${run.pending.length} tasks were pending at export`, retryable: true });
+  const pending = run.pending.filter(task => includeItems || task.kind !== 'list-items');
+  if (pending.length) gaps.push({ key: 'pending', stage: 'Collection', reason: `${pending.length} tasks were pending at export`, retryable: true });
+  if (includeItems) {
+    for (const list of selected.filter(obj => obj.type === 'list' && !obj.definition.itemsComplete)) {
+      gaps.push({ key: 'items:' + list.key, stage: 'List items', reason: list.name + ': items incomplete', objectKey: list.key, retryable: false });
+    }
+  }
   const evidence = new Map<string, { key: string; api: string; retrievedAt: string; reportId?: string; expenseId?: string }>();
   const evidenceForObject = new Map<string, Map<string, string[]>>();
   const objects = selected.map(obj => {
@@ -723,7 +945,9 @@ function exportPackage(run: ConfigRun, includeItems: boolean, includeEvidence: b
       evidenceForObject.set(obj.key, sources);
       return { ...observation, evidenceRef };
     });
-    return { ...obj, ...(obj.type === 'list' && !includeItems ? { definition: { ...obj.definition, itemsComplete: false } } : {}), observations };
+    if (obj.type !== 'list' || includeItems) return { ...obj, observations };
+    const definition = { ...obj.definition, itemsComplete: false, itemStatus: 'excluded' };
+    return { ...obj, definition, observations };
   });
   const relationships = edges.filter(edge => keys.has(edge.from) && keys.has(edge.to)).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))).map(edge => ({
     ...edge, evidenceRefs: [...new Set([...(evidenceForObject.get(edge.from)?.get(edge.source) ?? []), ...(evidenceForObject.get(edge.to)?.get(edge.source) ?? [])])],
@@ -743,7 +967,7 @@ function exportPackage(run: ConfigRun, includeItems: boolean, includeEvidence: b
     coverage: { status: gaps.length ? 'partial' : 'retrievedWithinScope', expectedAssignments: assignments.length,
       observedAssignments: assignments.filter(observed).length, metadataOnlyAssignments: assignments.filter(a => a.metadataOnly).length,
       assignmentsWithV4Metadata: stats.assignmentsEnriched, confirmedCurrentAssignments: assignments.filter(a => a.status === 'resolved').length,
-      assignments, requiresAdminReview: true, listsKnown: stats.listsKnown, ...(includeItems ? { listTreesResolved: stats.listsResolved } : {}),
+      assignments, requiresAdminReview: true, listsKnown: stats.listsKnown, ...(includeItems ? { listTreesResolved: selected.filter(obj => obj.type === 'list' && obj.definition.itemsComplete).length } : {}),
     },
     gaps: gaps.map(gap => ({ ...gap, key: createHash('sha256').update(gap.key).digest('hex').slice(0, 20) })).sort((a, b) => a.key.localeCompare(b.key)),
   };
@@ -764,10 +988,12 @@ export async function handleConfigurationExport(req: IncomingMessage, res: Serve
       if (running) return send(res, 200, view(running));
       const run = createRun(entity, options); launch(run); return send(res, 201, view(run));
     }
-    const match = path.match(/^\/runs\/([a-f0-9-]+)(?:\/(pause|cancel|resume|retry|export|items|delete))?$/);
+    const match = path.match(/^\/runs\/([a-f0-9-]+)(?:\/(pause|cancel|resume|retry|export|items|delete|skip-items|retrieve-items))?$/);
     if (!match) return send(res, 404, { error: 'Configuration export route not found' });
-    const run = loadRun(entity, match[1], !!match[2]); if (!run) return send(res, 404, { error: 'Configuration export run not found' });
     const action = match[2];
+    const hydrate = action === 'items' || action === 'resume' || action === 'retry' || action === 'retrieve-items' ||
+      (action === 'export' && url.searchParams.get('listItems') !== 'definitions');
+    let run = loadRun(entity, match[1], hydrate); if (!run) return send(res, 404, { error: 'Configuration export run not found' });
     if (!action) return send(res, 200, view(run));
     if (action === 'delete') {
       // Delete removes the run and everything it persisted. It refuses only while
@@ -793,7 +1019,7 @@ export async function handleConfigurationExport(req: IncomingMessage, res: Serve
       if (isRunning(run.state)) return send(res, 409, { error: 'Pause the run or wait for completion to export a stable revision.' });
       if (Number(url.searchParams.get('revision')) !== run.revision) return send(res, 409, { error: 'The run has changed. Review the latest revision before exporting.' });
       const pkg = exportPackage(run, url.searchParams.get('listItems') !== 'definitions', url.searchParams.get('sourceReferences') === 'true');
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="configuration-${run.id}.json"` }); res.end(JSON.stringify(pkg, null, 2)); return;
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${configurationFileName(run.groupName, run.startedAt, run.entityId)}"` }); res.end(JSON.stringify(pkg, null, 2)); return;
     }
     if (action === 'pause' || action === 'cancel') {
       if (isRunning(run.state)) { run.state = action === 'pause' ? 'pausing' : 'cancelling'; save(run); }
@@ -803,6 +1029,31 @@ export async function handleConfigurationExport(req: IncomingMessage, res: Serve
     if (isRunning(run.state)) return send(res, 409, { error: 'Run is already active' });
     if ([...active.values()].some(other => other.entityId === entity && other.groupId === run.groupId && other.id !== run.id)) return send(res, 409, { error: 'Another run is active for this group' });
     const updates = await body(req);
+    if ((action === 'skip-items' || action === 'retrieve-items') && updates.revision !== undefined && updates.revision !== run.revision) {
+      return send(res, 409, { error: 'Run revision changed.' });
+    }
+    if (action === 'skip-items') {
+      if (run.state !== 'paused' && run.state !== 'interrupted') return send(res, 409, { error: 'Pause the run first.' });
+      skipItems(run);
+      save(run);
+      return send(res, 200, view(run));
+    }
+    if (action === 'retrieve-items') {
+      if (updates.mode !== 'saved' && updates.mode !== 'fresh') throw new Error('Choose saved items or a fresh download.');
+      if (run.pending.length) return send(res, 409, { error: 'Finish the pending tasks or skip remaining items first.' });
+      run.options.maxRequests = Math.max(run.options.maxRequests, bounded(updates.maxRequests, run.options.maxRequests, 1, 1000000));
+      const id = canonicalUuid(str(updates.listId));
+      if (updates.mode === 'fresh' && (savedTasks(run, id).length || run.objects[objectKey('list', id)]?.definition.itemsComplete)) {
+        run = freshItemRun(run, id);
+      }
+      downloadItems(run, id, updates.mode);
+      if (!run.pending.length) {
+        save(run);
+        return send(res, 200, view(run));
+      }
+      launch(run);
+      return send(res, 200, view(run));
+    }
     run.options.maxRequests = Math.max(run.options.maxRequests, bounded(updates.maxRequests, run.options.maxRequests, 1, 1000000));
     run.options.maxReports = Math.max(run.options.maxReports, bounded(updates.maxReports, run.options.maxReports, 1, 5000));
     const previousLookback = run.options.lookbackDays;
@@ -810,19 +1061,10 @@ export async function handleConfigurationExport(req: IncomingMessage, res: Serve
     if (run.options.scanReports && run.options.lookbackDays > previousLookback) {
       queueReportSearches(run, previousLookback);
     }
-    if (updates.listItems === true && !run.options.listItems) {
-      run.options.listItems = true;
-      for (const list of Object.values(run.objects).filter(obj => obj.type === 'list' && obj.sourceIds.v4)) {
-        const id = list.key.startsWith('list:') ? decodeURIComponent(list.key.slice(5)) : canonicalUuid(list.sourceIds.v4);
-        if (list.status !== 'resolved') continue;
-        list.definition.itemsComplete = false; list.status = 'partial';
-        queue(run, { kind: 'list-items', key: `list-items:${id}:root`, listId: id, level: 1, path: `/list/v4/lists/${enc(id)}/children?page=1&limit=100` });
-      }
-    }
     if (action === 'retry') { run.pending.push(...run.failed); run.failed = []; }
     scheduleReports(run);
     launch(run); return send(res, 200, view(run));
   } catch (error) { send(res, 400, { error: error instanceof Error ? error.message : 'Configuration export request failed' }); }
 }
 
-export const configurationExportTest = { createRun, summary, view, exportPackage, processTask, scheduleReports, queueReportSearches, execute, optionsFrom };
+export const configurationExportTest = { freshItemRun, downloadItems, skipItems, createRun, summary, view, exportPackage, processTask, scheduleReports, queueReportSearches, execute, optionsFrom };

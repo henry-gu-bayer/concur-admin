@@ -7,7 +7,22 @@ export interface Assignment {
   edge?: ConfigEdge;
 }
 
-export function relationshipsOf(run: ConfigExportView) {
+export function policyCounts(rows: Assignment[]) {
+  return {
+    expenseTypes: new Set(rows.filter(row => row.expenseType && !row.expenseType.definition.isCategory).map(row => row.expenseType?.key)).size,
+    headerForms: rows.filter(row => !row.expenseType).length,
+    entryForms: new Set(rows.filter(row => row.expenseType && row.form).map(row => row.form?.key)).size,
+  };
+}
+
+export function statusFor({ form, edge }: Assignment) {
+  if (!form || !Object.keys(form.sourceIds).length) return 'Not retrieved';
+  if (edge?.source === 'Entries v3' || edge?.source === 'Reports v4') return 'Used';
+  if (edge?.source?.includes('override') || edge?.status === 'partial') return 'Field match only';
+  return 'Not retrieved';
+}
+
+export function relationshipsOf(run: Pick<ConfigExportView, 'objects' | 'relationships'>) {
   const objects = new Map(run.objects.map(item => [item.key, item]));
   const root = run.objects.find(item => item.type === 'expenseGroup');
   const outgoing = new Map<string, ConfigEdge[]>();

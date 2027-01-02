@@ -40,9 +40,9 @@ The initial screen has a searchable Expense Group selector, including source IDs
 | Include child groups | Off; show only when a reliable hierarchy can be retrieved |
 | Form types | Report Header and Expense Entry (fixed first-release scope) |
 | Report discovery | Automatic when in-scope configuration metadata has gaps |
-| Report date range | Reports modified within the last 90 days by default; extend the lookback on resume |
+| Report date range | Reports modified within the last 500 days by default, with a configurable limit of 1–3650 days |
 | Report scope | Approved reports in the selected expense group, with an optional report country |
-| List items | Include all levels and all available items for referenced lists |
+| List items | Definitions by default. Select a list to download its items separately. |
 | Refresh policy | Reuse verified local data where appropriate, with visible timestamps; `Refresh from API` for a new collection |
 | Scan limits | Proposed initial budget of 100 matching reports inspected, configurable; report and API request budgets displayed before starting |
 
@@ -54,20 +54,23 @@ Follow [the existing design system](design-system.md). Use a slim toolbar, one m
 
 **Toolbar:** group selector · run timestamp/status · Retrieve configuration or Refresh from API · Export JSON. During retrieval, offer Pause and Cancel; Resume appears for paused/interrupted jobs. Keep Export available for a validated saved revision, including partial results with an explicit confirmation.
 
-Below the toolbar, use a single line of scan status, for example `Scanning reports · 42 inspected · 18/24 expense-type assignments verified · 6 unresolved`. Clicking it opens Activity. The numbers are examples; the actual counters have distinct definitions in section 5. Avoid a dashboard of summary cards.
+The toolbar shows retrieval progress and provides access to Run details. The counters have distinct definitions in section 5.
 
-Four workspace tabs share the selected object and run:
+The workspace opens on Expense Types when the group has expense types. The Run details dialog provides these three tabs:
 
 | Tab | Purpose | Primary interaction |
 | --- | --- | --- |
-| Relationships (default) | Understand how objects connect | Expand a policy, inspect form fields or trace list usage |
 | Inventory | Inspect objects in structured tables | Filter by object type, policy, form, status or name/ID/code; select a row |
 | Coverage | Find missing definitions and conflicts | Filter unresolved rows; retrieve a missing dependency or scan more reports |
 | Activity | Understand or control the retrieval job | Inspect stages, counts and failures; pause, resume, retry or extend the scan |
 
 ### 3.1 Relationships
 
-The selected expense group provides the context for four tables: Policies, Payment Types, Attendee Types and Lists. Expand a policy to see its header forms and expense types with their entry forms. Expand a form to see all fields, including those without list bindings. Select a list to trace its usage back to fields and forms. Search by name or identifier to locate an object.
+The selected group provides the context for Expense Types, Policies, Payment Types, Attendee Types, Lists and Forms & Fields. Choose a policy when the group has more than one. Search by name, code or form and filter by form status. Used means a report supplied the form ID. Field match only means the field definitions match a candidate. Not retrieved means the form ID is missing. A field preview is available when the API returned field definitions.
+
+Select an expense type or a field to open its Quick View. Previous and Next follow the filtered row order. The panes scroll independently, and closing the detail restores the full list width. Selecting a form opens its group-scoped page in Forms & Fields. Back restores the expense type selection, filters and scroll position. The form page shows source IDs and the field layout. The separate Forms & Fields workspace in the sidebar continues to browse the entity catalogue.
+
+Expand a policy to see its header and entry forms. Select a list to trace its usage back to fields and forms.
 
 The diagram below represents the underlying relationships.
 
@@ -96,7 +99,7 @@ The export stores shared forms and lists once, with separate relationships for e
 
 ### 3.2 Inventory and object details
 
-Use the app's existing searchable tables and detail panels. Provide an object type selector with counts for Policies, Expense Types, Payment Types, Attendee Types, Forms, Fields, Lists, and List Items. Filters include status (`All`, `Resolved`, `Partial`, `Unresolved`, `Conflict`), policy and text/ID/code. Names are primary; identifiers are secondary and copyable. Table headers and pagination remain visible while scrolling.
+Open Run details and choose Inventory to search by name or ID and filter by type and status. Select a row to inspect its source identifiers, properties and relationships. List items are available through the list inspector.
 
 | Selected object | Inspector contents |
 | --- | --- |
@@ -167,7 +170,7 @@ Use the v3 group catalogue to build one query per distinct expense type code wit
 GET /api/v3.0/expense/reports?user=ALL&approvalStatusCode=A_APPR&expenseGroupConfigID={groupId}&expenseTypeCode={code}&countryCode={country}&modifiedDateAfter={start}&modifiedDateBefore={end}&limit=1
 ```
 
-Each type is searched through a ladder of windows — 7, 30, 90, then 365 days — narrowest first, because a recent report is better evidence of the current configuration. A probe requests `limit=1`: one record proves the type has a sample, and only then is the full page fetched. When every window returns nothing the ladder repeats without `approvalStatusCode`, so a draft or returned report can still supply a form; such a form is marked `sampleApproval: "not approved"` and raises a gap so a reviewer can weigh it. If no report exists at any status, the type is recorded as a non-retryable gap rather than left silently unsampled.
+Each type is searched through a ladder of windows — 7, 30, 90, 365 and 500 days by default, capped by the configured lookback — narrowest first, because a recent report is better evidence of the current configuration. A probe requests `limit=1`: one record proves the type has a sample, and only then is the full page fetched. When every window returns nothing the ladder repeats without `approvalStatusCode`, so a draft or returned report can still supply a form; such a form is marked `sampleApproval: "not approved"` and raises a gap so a reviewer can weigh it. If no report exists at any status, the type is recorded as a non-retryable gap rather than left silently unsampled.
 
 Omit `countryCode` for all countries. Use the group filters alone for missing header samples. Use v4 expense-type overrides for unobserved types when a verified expense provides an anchor. Only a v3 code from the catalogue can be used as `expenseTypeCode`. See [Reports v3](https://developer.concur.com/api-reference/expense/expense-report/v3.reports.html).
 
@@ -224,7 +227,7 @@ On the Activity tab, present a compact vertical stage list and a recent-event ta
 | --- | --- | --- |
 | Group and policies | 3 policies / 24 expense-type assignments | Completed |
 | Form catalogue | 17 candidate forms inspected | Completed |
-| Report search | Approved reports modified within 90 days | Running |
+| Report search | Approved reports modified within 500 days | Running |
 | Report sampling | 42 accepted / 48 inspected | Running |
 | Form enrichment | 18/24 observed expense-type assignments | Running |
 | Lists and items | 5/7 known list IDs resolved | Running |
@@ -254,7 +257,9 @@ Validate link targets, scope, composite identity, duplicate records, list cycles
 
 ## 7. JSON export contract
 
-Export a single UTF-8, pretty-printed, versioned JSON file, for example `concur-bayer-austria-configuration-20261224T090000Z.json`. Use a normalized object registry and typed relationship edges; a shared form or list appears once. A package-local stable key identifies each object and each edge. Preserve original IDs separately by API version and object type so a future target-site mapping can assign new IDs explicitly. Field keys include their form context, and list-item membership is list-scoped. IDs are opaque; never infer v1.1/v3/v4 equivalence from their syntax.
+For the standalone reader, see the [offline viewer design and implementation guide](configuration-viewer.md).
+
+Export a single UTF-8, pretty-printed, versioned JSON file, for example `bayer-austria-us-prod-2026-12-24.json`. Use a normalized object registry and typed relationship edges; a shared form or list appears once. A package-local stable key identifies each object and each edge. Preserve original IDs separately by API version and object type so a future target-site mapping can assign new IDs explicitly. Field keys include their form context, and list-item membership is list-scoped. IDs are opaque; never infer v1.1/v3/v4 equivalence from their syntax.
 
 ### Preview and download
 
@@ -356,8 +361,8 @@ The defaults below are proposed to allow implementation planning while leaving t
 | Decision | Proposal |
 | --- | --- |
 | Navigation | Separate Configuration Export workspace plus a link from Expense Group Configuration |
-| List contents | Include every level and available item by default; allow metadata-only exports |
-| Report scan depth | Search a widening window (7 → 30 → 90 → 365 days) per expense type, approved reports first and any status as a marked fallback |
+| List contents | Export definitions by default. Retrieve items for individual lists on demand. |
+| Report scan depth | Search a widening window (7 → 30 → 90 → 365 → 500 days by default) per expense type, approved reports first and any status as a marked fallback |
 | Group hierarchy | Exact selected group by default; optional verified descendants |
 | Form scope (confirmed) | Report Header and Expense Entry only. Allocation/Attendee/other form field and list retrieval excluded; preserve references already present in source responses, without coverage gaps. |
 | Export evidence | Sanitized metadata by default; source report references optional |
@@ -367,7 +372,9 @@ The most consequential implementation dependency is the API pilot. It will estab
 
 ## 11. First implementation and UAT API pilot
 
-The implemented workspace follows the confirmed Header/Entry-only scope. New runs use the approved report search in section 4.2. Large lists have a dedicated page checkpoint store. Resume can extend the API and report budgets and lookback window and can add item retrieval to a metadata-only run.
+The implemented workspace follows the confirmed Header/Entry-only scope. New runs use the approved report search in section 4.2. Large lists have a dedicated page checkpoint store. Resume retains the saved scope. New runs use the current Settings and infer the country from the selected group when the saved country is empty. Use local data reads cached form catalogues, legacy fields and list definitions when available. It can reuse v4 field responses only for the same entity, group, report, expense and assignment. Refresh from API retrieves fresh definitions.
+
+Use Download items in a list inspector to start a separate item walk. If a compatible checkpoint exists, the inspector shows its date and offers saved pages or a fresh download. Checkpoints are scoped to the entity and list. The collector validates page hashes, item identities, parent relationships and pagination cursors before continuing. A saved tree does not establish that the source has stayed unchanged. Pause and Skip remaining list items retain committed pages and the remaining cursors. A definitions-only package excludes item tasks and item gaps.
 
 The per-user discovery path (local Identity/Spend Profile candidates, group membership checks and per-user report listing) has been removed: every run now discovers reports through the approved-report search. Runs created before that change are no longer readable, so the `maxUsers`, `includeInactive` and `candidateCompanyCode` options and the user counters were dropped rather than kept as dead state.
 
